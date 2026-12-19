@@ -1,0 +1,8 @@
+title: "Generate\nBuilding"
+tooltip: >-
+  Generate a parametric industrial steel building in the active model:
+  portal frames, columns, girts, roof struts, primary bracing and roof
+  purlins, built from the structural families loaded in the project.
+  A form collects dimensions, roof type, profiles and bracing options;
+  everything is created in a single transaction (one Undo).
+author: Felipe Nicolás Moyano
