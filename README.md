@@ -141,6 +141,8 @@ examples/         sample IFC export of a generated building
 
 **Felipe Nicolás Moyano**: Civil Engineer, BIM automation. Mendoza, Argentina.
 
+[LinkedIn](https://www.linkedin.com/in/felipe-nicolas-moyano) · [GitHub](https://github.com/felipenicolasmoyano)
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
