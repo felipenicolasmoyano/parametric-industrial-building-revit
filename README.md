@@ -42,7 +42,7 @@ Every element gets a mark following a naming convention (for example `BRX_01_02_
 
 ```mermaid
 flowchart LR
-    S[script.py<br/>pyRevit entry point] --> F[nave_form.py<br/>WinForms window + live preview]
+    S[script.py<br/>pyRevit entry point] --> F[building_form.py<br/>WinForms window + live preview]
     F --> G[building_generator.py<br/>pure geometry, no Revit imports]
     G --> B[brace_sections.py<br/>section geometry]
     G -->|list of structural elements| R[revit_interface.py<br/>the only file that calls the Revit API]
@@ -57,29 +57,28 @@ flowchart LR
 | `building_generator.py` | Pure geometry: inputs + profile catalog in, list of structural elements and grid lines out |
 | `brace_sections.py` | Section geometry of every bracing arrangement: orientation, layers, splitting |
 | `preview.py` | Backend-neutral drawing commands for the window's live preview |
-| `nave_form.py` | WinForms window; paints the preview with GDI+ |
+| `building_form.py` | WinForms window; paints the preview with GDI+ |
 | `revit_interface.py` | Creates Revit elements, levels and grids; runs the placement check |
 | `script.py` | Entry point wired to the pyRevit button |
 
 ### Design decisions worth knowing
 
-- **Geometry and Revit are separated.** `building_generator.py` never imports the Revit API. It can be tested from a plain Python terminal, and it is the layer that would sit behind a web endpoint.
+- **Geometry and Revit are separated.** `building_generator.py` never imports the Revit API. It runs and is tested from a plain Python terminal, and it is the layer that would sit behind a web endpoint.
 - **The generator verifies Revit, not the other way around.** After placing the bracing, the tool compares each element's bounding box and solid centroid in Revit with what the generator predicted, and reports any piece more than 10 mm off. Nothing is silently moved; you get a list of pieces to check.
 - **Section orientation was calibrated against the real family.** The Revit member frame (cross-section rotation, heel direction of angles) was measured on the loaded angle family, then every arrangement is derived from that frame instead of being tuned by eye.
 - **Joins are disallowed at member ends.** Revit's automatic end cutbacks would otherwise shorten purlins and bracing; the tool turns them off so lengths match the generator.
 - **Live preview without WPF.** pyRevit's CPython engine does not support WPF windows or Tkinter, so the window is WinForms, and the previews are drawn with GDI+ from commands produced by a backend-neutral module.
 
-<!-- Uncomment once tests/ is committed and passing.
 ## Development and tests
 
-The geometry layer runs without Revit:
+The geometry layer runs without Revit, so it has its own pytest suite:
 
 ```bash
-python -m pytest tests/
+python -m pip install -r requirements-dev.txt
+python -m pytest
 ```
 
-The tests check section geometry, layer and plate clearances, split pieces, mark uniqueness, grid naming (including more than 26 transversal axes) and that the generator output is identical when only unrelated options change.
--->
+The tests check the section geometry against hand-written shapes (heel toward the plate, plate clearances, mirrored layers), the split pieces of an X crossing, the model's invariants for every roof type, bracing pattern and section arrangement, bay and roof-cell selection, purlin spacing and offsets, frame geometry, grid naming (including more than 26 transversal axes) and input validation. The Revit-facing code (`revit_interface.py`, `building_form.py`) is not covered: it needs a running Revit.
 
 ## Requirements
 
@@ -122,7 +121,7 @@ The tests check section geometry, layer and plate clearances, split pieces, mark
 ParametricBuilding.extension/
   Building.tab/Model.panel/GenerateBuilding.pushbutton/
     script.py, models.py, building_generator.py, brace_sections.py,
-    preview.py, nave_form.py, revit_interface.py, bundle.yaml, icon.png
+    preview.py, building_form.py, revit_interface.py, bundle.yaml, icon.png
 tests/            geometry tests (no Revit needed)
 docs/images/      screenshots used in this README
 ```
