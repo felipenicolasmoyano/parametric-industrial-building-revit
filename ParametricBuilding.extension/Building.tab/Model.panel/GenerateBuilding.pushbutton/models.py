@@ -1,28 +1,28 @@
 # -*- coding: utf-8 -*-
-# System vocabulary: enums (RoofType...), dataclasses (BuildingInputs, ElementoEstructural,
-# PorticoPoints...), unit constants and the unit conversion helpers.
+# System vocabulary: enums (RoofType...), dataclasses (BuildingInputs, StructuralElement,
+# FramePoints...), unit constants and the unit conversion helpers.
 # No Revit imports here: this file is shared by the pure-geometry layer.
 from enum import Enum
 from dataclasses import dataclass, field
 from typing import Optional
 
 class RoofType (Enum):
-    DOS_AGUAS = "dos_aguas" # gable: symmetric, ridge at the centre
-    UNA_AGUA = "una_agua"   # mono-pitch: asymmetric, one column taller
-    PLANO = "plano"         # flat: angle = 0, horizontal beam
+    GABLE = "gable" # gable: symmetric, ridge at the centre
+    MONO_PITCH = "mono_pitch"   # mono-pitch: asymmetric, one column taller
+    FLAT = "flat"         # flat: angle = 0, horizontal beam
 
 class LateralBracingMode(Enum):
     NONE = "none"
-    EXTREMOS = "extremos"                       # first and last bay
-    EXTREMOS_INTERMEDIA = "extremos_intermedia" # first/last + central bay(s)
+    END_BAYS = "end_bays"                       # first and last bay
+    END_AND_MIDDLE_BAYS = "end_and_middle_bays" # first/last + central bay(s)
 
 class RoofBracingMode(Enum):
     NONE = "none"
-    EXTREMOS = "extremos"
-    EXTREMOS_BORDES = "extremos_bordes"
-    EXTREMOS_CENTRAL = "extremos_central"
-    EXTREMOS_CENTRAL_BORDES = "extremos_central_bordes"
-    TODOS = "todos"
+    END_BAYS = "end_bays"
+    END_BAYS_PLUS_BORDERS = "end_bays_plus_borders"
+    END_AND_MIDDLE_BAYS = "end_and_middle_bays"
+    END_AND_MIDDLE_BAYS_PLUS_BORDERS = "end_and_middle_bays_plus_borders"
+    ALL_BAYS = "all_bays"
 
 class BracingPattern(Enum):
     X = "x"     # St. Andrew's cross
@@ -96,21 +96,21 @@ class GridCorner(Enum):
 
 @dataclass
 class BuildingInputs:
-    alto: float                     # eave height: top of the column [m]
-    ancho: float                    # width between the structural axes of the columns [m]
-    separacion: float               # distance between frames along the building length [m]
-    n_modulos: int                  # number of bays
-    angulo: float                   # degrees - ignored when flat
+    eave_height: float                     # eave height: top of the column [m]
+    width: float                    # width between the structural axes of the columns [m]
+    bay_spacing: float               # distance between frames along the building length [m]
+    bay_count: int                  # number of bays
+    roof_angle: float                   # degrees - ignored when flat
     roof_type: RoofType             # roof type
-    perfil_columna: str             # column profile (Revit type name)
-    perfil_viga: str                # main beam profile (Revit type name)
+    column_profile: str             # column profile (Revit type name)
+    beam_profile: str                # main beam profile (Revit type name)
     girt_profile: str               # profile used for lateral girts
     girt_bay_count: int             # number of bracing bays on each lateral face
     roof_strut_profile: str         # profile used for roof struts
     roof_strut_bay_count: int       # bracing bays across the full roof width
-    lado_bajo: Optional[str] = None # low side, required for UNA_AGUA:
-                                    # "izq" (left) or "der" (right)
-    alto_secundario: Optional[float] = None   # only for UNA_AGUA; height of the low column
+    low_side: Optional[str] = None # low side, required for MONO_PITCH:
+                                    # "left" or "right"
+    low_column_height: Optional[float] = None   # only for MONO_PITCH; height of the low column
     base_offset: float = 0.0        # m, vertical offset from Level 0 for the lowest bracing plane
     grid_corner: GridCorner = GridCorner.BOTTOM_LEFT                     # where grid numbering starts
     lateral_bracing_mode: LateralBracingMode = LateralBracingMode.NONE   # primary bracing on lateral faces
@@ -118,12 +118,12 @@ class BuildingInputs:
     lateral_brace: BraceOptions = field(default_factory=BraceOptions)    # section of the lateral bracing
     roof_bracing_mode: RoofBracingMode = RoofBracingMode.NONE            # primary roof bracing, always X
     roof_brace: BraceOptions = field(default_factory=BraceOptions)       # section of the roof bracing
-    # Roof purlins (correas de cubierta). None = no purlins. Lengths in meters.
+    # Roof purlins (correas de cubierta in Spanish). None = no purlins. Lengths in meters.
     roof_purlin_profile: Optional[str] = None
     roof_purlin_web: PurlinWebSide = PurlinWebSide.LOW   # which side of the slope the C web faces
     roof_purlin_max_spacing: float = 1.5      # m, maximum axis-to-axis distance measured ALONG the slope
     roof_purlin_edge_offset: float = 0.150    # m, column outer face -> outer edge of the purlin rectangle, along the slope
-    roof_purlin_ridge_offset: float = 0.150   # m, ridge -> nearest edge of the purlin rectangle, along the slope (DOS_AGUAS)
+    roof_purlin_ridge_offset: float = 0.150   # m, ridge -> nearest edge of the purlin rectangle, along the slope (GABLE)
 
     def __post_init__(self):
         if self.lateral_bracing_mode != LateralBracingMode.NONE:
@@ -142,24 +142,24 @@ class BuildingInputs:
 
 
 @dataclass
-class PorticoPoints:
+class FramePoints:
     """Frame points in the frame's local coordinates (XZ plane)"""
-    base_izq: tuple     # (x, z)
-    top_izq: tuple      # (x, z)
-    base_der: tuple     # (x, z)
-    top_der: tuple      # (x, z)
-    cumbrera: Optional[tuple] = None    # (x, z)
+    base_left: tuple     # (x, z)
+    top_left: tuple      # (x, z)
+    base_right: tuple     # (x, z)
+    top_right: tuple      # (x, z)
+    ridge: Optional[tuple] = None    # (x, z)
 
 @dataclass
-class ElementoEstructural:
-    marca: str          # marks such as "LZN_CP", "CZP_VP", etc.
-    tipo: str           # element kind: "columna", "viga", "girt", ...
-    punto_inicio: tuple # (x, y, z) in metres
-    punto_fin: tuple    # (x, y, z) in metres
-    perfil: str         # family type name
-    rotacion: float     # cross-section rotation [deg]
+class StructuralElement:
+    mark: str          # marks such as "LZN_CP", "CZP_VP", etc.
+    kind: str           # element kind: "column", "beam", "girt", ...
+    start: tuple # (x, y, z) in metres
+    end: tuple    # (x, y, z) in metres
+    profile: str         # family type name
+    rotation: float     # cross-section rotation [deg]
     top_offset: float
-    centro_seccion: Optional[tuple] = None  # (x, y, z) m: where the element's bounding box should be
+    section_center: Optional[tuple] = None  # (x, y, z) m: where the element's bounding box should be
                                             # centred; lets the Revit layer verify placement
     bbox_size: Optional[tuple] = None       # (sx, sy, sz) m: expected size of that bounding box (bracing)
     centroid: Optional[tuple] = None        # (x, y, z) m: expected centroid of the solid (bracing); tells
@@ -183,12 +183,12 @@ class GridLine:
     end: tuple          # (x, y) m
 
 @dataclass
-class NaveGeometria:
-    elementos: list[ElementoEstructural]
-    longitud_total: float
-    ancho: float
-    alto: float
-    angulo_offset: float
+class BuildingGeometry:
+    elements: list[StructuralElement]
+    total_length: float
+    width: float
+    peak_height: float                              # highest point of the building [m]
+    slope_angle: float                              # slope of the first roof plane [rad]
     girt_heights: list[float]
     grids: list = field(default_factory=list)       # list[GridLine]
 

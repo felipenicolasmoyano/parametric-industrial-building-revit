@@ -95,14 +95,14 @@ def test_single_sections_are_never_split(catalog, opts):
 # ---------- inside the generator ----------
 
 def lateral_marks(geometry):
-    return [e.marca for e in geometry.elementos if e.tipo.startswith("brace_lateral")]
+    return [e.mark for e in geometry.elements if e.kind.startswith("brace_lateral")]
 
 
 def test_lateral_x_with_double_l_splits_only_diagonal_b_when_a_is_continuous(catalog, make_inputs):
-    inputs = make_inputs(roof_type=models.RoofType.PLANO, n_modulos=2, girt_bay_count=1,
-                         lateral_bracing_mode=models.LateralBracingMode.EXTREMOS,
+    inputs = make_inputs(roof_type=models.RoofType.FLAT, bay_count=2, girt_bay_count=1,
+                         lateral_bracing_mode=models.LateralBracingMode.END_BAYS,
                          lateral_brace=double_l(continuous=models.DiagonalChoice.A))
-    marks = lateral_marks(bg.generar_nave(inputs, catalog))
+    marks = lateral_marks(bg.generate_building(inputs, catalog))
     a_marks = [m for m in marks if "_A" in m]
     b_marks = [m for m in marks if "_B" in m]
     assert a_marks and b_marks
@@ -112,28 +112,28 @@ def test_lateral_x_with_double_l_splits_only_diagonal_b_when_a_is_continuous(cat
 
 
 def test_choosing_b_as_continuous_swaps_the_roles(catalog, make_inputs):
-    inputs = make_inputs(roof_type=models.RoofType.PLANO, n_modulos=2, girt_bay_count=1,
-                         lateral_bracing_mode=models.LateralBracingMode.EXTREMOS,
+    inputs = make_inputs(roof_type=models.RoofType.FLAT, bay_count=2, girt_bay_count=1,
+                         lateral_bracing_mode=models.LateralBracingMode.END_BAYS,
                          lateral_brace=double_l(continuous=models.DiagonalChoice.B))
-    marks = lateral_marks(bg.generar_nave(inputs, catalog))
+    marks = lateral_marks(bg.generate_building(inputs, catalog))
     assert all(m[-1] in "12" for m in marks if "_B" in m)
     assert all(m[-1] in "ab" for m in marks if "_A" in m)
 
 
 def test_k_bracing_is_never_split_even_with_double_l(catalog, make_inputs):
-    inputs = make_inputs(roof_type=models.RoofType.PLANO, n_modulos=2, girt_bay_count=1,
-                         lateral_bracing_mode=models.LateralBracingMode.EXTREMOS,
+    inputs = make_inputs(roof_type=models.RoofType.FLAT, bay_count=2, girt_bay_count=1,
+                         lateral_bracing_mode=models.LateralBracingMode.END_BAYS,
                          lateral_bracing_pattern=models.BracingPattern.K,
                          lateral_brace=double_l(models.BraceArrangement.DOUBLE_L_T))
-    marks = lateral_marks(bg.generar_nave(inputs, catalog))
+    marks = lateral_marks(bg.generate_building(inputs, catalog))
     assert marks and all(m[-1] in "12" for m in marks)
 
 
 def test_single_l_x_is_not_split(catalog, make_inputs):
-    inputs = make_inputs(roof_type=models.RoofType.PLANO, n_modulos=2, girt_bay_count=1,
-                         lateral_bracing_mode=models.LateralBracingMode.EXTREMOS,
+    inputs = make_inputs(roof_type=models.RoofType.FLAT, bay_count=2, girt_bay_count=1,
+                         lateral_bracing_mode=models.LateralBracingMode.END_BAYS,
                          lateral_brace=models.BraceOptions(profile="L75"))
-    marks = lateral_marks(bg.generar_nave(inputs, catalog))
+    marks = lateral_marks(bg.generate_building(inputs, catalog))
     assert marks and all(m[-1] in "AB" for m in marks)
 
 
@@ -141,18 +141,18 @@ def test_the_split_cuts_the_bar_half_way_along_its_axis(catalog, make_inputs):
     """The cut is at the middle of the bar measured along its axis. The bar itself is displaced from the
     cell diagonal by its place in the section (distance along p and q), so the cut is not at the cell
     centre: it is at the cell centre plus that displacement, which is perpendicular to the axis."""
-    inputs = make_inputs(roof_type=models.RoofType.PLANO, alto=4.0, n_modulos=1, separacion=5.0, girt_bay_count=1,
-                         lateral_bracing_mode=models.LateralBracingMode.EXTREMOS,
+    inputs = make_inputs(roof_type=models.RoofType.FLAT, eave_height=4.0, bay_count=1, bay_spacing=5.0, girt_bay_count=1,
+                         lateral_bracing_mode=models.LateralBracingMode.END_BAYS,
                          lateral_brace=double_l())
-    geometry = bg.generar_nave(inputs, catalog)
-    halves = [e for e in geometry.elementos if e.marca.startswith("BLX_L_01_01_B1")]
-    first, second = sorted(halves, key=lambda e: e.marca)
-    assert first.marca.endswith("1a") and second.marca.endswith("1b")
-    assert first.punto_fin == pytest.approx(second.punto_inicio)
-    axis = bs.v_unit(bs.v_sub(second.punto_fin, first.punto_inicio))       # direction of diagonal B
+    geometry = bg.generate_building(inputs, catalog)
+    halves = [e for e in geometry.elements if e.mark.startswith("BLX_L_01_01_B1")]
+    first, second = sorted(halves, key=lambda e: e.mark)
+    assert first.mark.endswith("1a") and second.mark.endswith("1b")
+    assert first.end == pytest.approx(second.start)
+    axis = bs.v_unit(bs.v_sub(second.end, first.start))       # direction of diagonal B
     top_girt = 4.0 - 0.400 / 2                                             # eave 4.0 m minus half the BEAM depth
     cell_centre = (0.0, 2.5, top_girt / 2)                                 # left face: y in [0, 5], z in [0, top girt]
-    offset = bs.v_sub(first.punto_fin, cell_centre)
+    offset = bs.v_sub(first.end, cell_centre)
     assert bs.v_dot(offset, axis) == pytest.approx(0.0, abs=1e-9)          # same station along the axis
     b, s = 0.075, 0.010
     expected_offset = (s / 2 + b / 2) * 2 ** 0.5                           # (S2/2 + b/2) in p, (S/2 + b/2) in q
@@ -160,9 +160,9 @@ def test_the_split_cuts_the_bar_half_way_along_its_axis(catalog, make_inputs):
 
 
 def test_roof_x_with_double_l_is_split_too(catalog, make_inputs):
-    inputs = make_inputs(roof_type=models.RoofType.PLANO, n_modulos=2, roof_strut_bay_count=1,
-                         roof_bracing_mode=models.RoofBracingMode.EXTREMOS,
+    inputs = make_inputs(roof_type=models.RoofType.FLAT, bay_count=2, roof_strut_bay_count=1,
+                         roof_bracing_mode=models.RoofBracingMode.END_BAYS,
                          roof_brace=double_l())
-    marks = [e.marca for e in bg.generar_nave(inputs, catalog).elementos if e.tipo == "brace_roof_x"]
+    marks = [e.mark for e in bg.generate_building(inputs, catalog).elements if e.kind == "brace_roof_x"]
     assert any(m.endswith(("1a", "1b")) for m in marks)
     assert all(m[-1] in "12" for m in marks if "_A" in m)

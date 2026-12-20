@@ -34,13 +34,13 @@ def catalog():
 
 @pytest.fixture
 def make_inputs():
-    """make_inputs(roof_type=..., n_modulos=...) -> BuildingInputs. Defaults: 12 m wide, 6 m eave height,
+    """make_inputs(roof_type=..., bay_count=...) -> BuildingInputs. Defaults: 12 m wide, 6 m eave height,
     4 bays of 5 m, 10 deg gable, no bracing, no purlins."""
     def factory(**overrides):
         values = dict(
-            alto=6.0, ancho=12.0, separacion=5.0, n_modulos=4, angulo=10.0,
-            roof_type=models.RoofType.DOS_AGUAS,
-            perfil_columna="COL", perfil_viga="BEAM",
+            eave_height=6.0, width=12.0, bay_spacing=5.0, bay_count=4, roof_angle=10.0,
+            roof_type=models.RoofType.GABLE,
+            column_profile="COL", beam_profile="BEAM",
             girt_profile="GIRT", girt_bay_count=3,
             roof_strut_profile="STRUT", roof_strut_bay_count=4,
         )

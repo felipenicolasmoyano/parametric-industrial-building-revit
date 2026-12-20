@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # Drawing commands for the live preview of the parametric building window.
 # Pure Python (no .NET, no Revit): every function returns a list of backend-neutral commands
-# that nave_form.py paints with GDI+ and that the tests paint with PIL.
+# that building_form.py paints with GDI+ and that the tests paint with PIL.
 #
 # Command formats (colors are (r, g, b) tuples, coordinates are pixels, y grows downward):
 #   ("line",   x1, y1, x2, y2, color, width)
@@ -10,7 +10,7 @@
 #   ("text",   x, y, string, color, size_px, align)        align: "l" | "c" | "r"; y is the text's middle
 #
 # The 3D / frame / face / roof views draw the geometry the generator actually produced
-# (NaveGeometria), so the preview can never disagree with what will be created.
+# (BuildingGeometry), so the preview can never disagree with what will be created.
 
 import math
 
@@ -25,9 +25,9 @@ PAPER = (255, 255, 255)
 GROUND = (148, 163, 184)
 ALERT = (185, 28, 28)
 
-KIND_STYLE = {      # tipo -> (label, color, line width)
-    "columna":          ("Columns", (30, 41, 59), 3.0),
-    "viga":             ("Main beams", (37, 99, 235), 3.0),
+KIND_STYLE = {      # kind -> (label, color, line width)
+    "column":          ("Columns", (30, 41, 59), 3.0),
+    "beam":             ("Main beams", (37, 99, 235), 3.0),
     "girt":             ("Girts", (148, 163, 184), 1.6),
     "roof_strut":       ("Roof struts", (20, 184, 166), 1.6),
     "brace_lateral_x":  ("Lateral bracing", (234, 88, 12), 1.8),
@@ -35,7 +35,7 @@ KIND_STYLE = {      # tipo -> (label, color, line width)
     "brace_roof_x":     ("Roof bracing", (220, 38, 38), 1.8),
     "roof_purlin":      ("Purlins", (22, 163, 74), 1.4),
 }
-DRAW_ORDER = ["girt", "roof_strut", "roof_purlin", "brace_lateral_x", "brace_lateral_k", "brace_roof_x", "viga", "columna"]
+DRAW_ORDER = ["girt", "roof_strut", "roof_purlin", "brace_lateral_x", "brace_lateral_k", "brace_roof_x", "beam", "column"]
 
 VIEWS = ("3D", "Frame", "Left face", "Right face", "Roof plan")
 
@@ -69,16 +69,16 @@ def _iso(point):
 
 
 def _sorted_elements(elements):
-    order = {tipo: i for i, tipo in enumerate(DRAW_ORDER)}
-    return sorted(elements, key=lambda e: order.get(e.tipo, -1))
+    order = {kind: i for i, kind in enumerate(DRAW_ORDER)}
+    return sorted(elements, key=lambda e: order.get(e.kind, -1))
 
 
 def _legend(commands, kinds_present, width, height):
     x, y = 14, height - 14
     entries = []
-    for tipo in DRAW_ORDER:
-        if tipo in kinds_present:
-            label, color, _ = KIND_STYLE[tipo]
+    for kind in DRAW_ORDER:
+        if kind in kinds_present:
+            label, color, _ = KIND_STYLE[kind]
             if (label, color) not in [(l, c) for l, c in entries]:
                 entries.append((label, color))
     for label, color in reversed(entries):
@@ -91,9 +91,9 @@ def _draw_segments(commands, elements, project, fit, skip=None):
     for e in _sorted_elements(elements):
         if skip is not None and skip(e):
             continue
-        label, color, width = KIND_STYLE.get(e.tipo, ("", MUTED, 1.2))
-        a = project(e.punto_inicio)
-        b = project(e.punto_fin)
+        label, color, width = KIND_STYLE.get(e.kind, ("", MUTED, 1.2))
+        a = project(e.start)
+        b = project(e.end)
         x1, y1 = fit(*a)
         x2, y2 = fit(*b)
         commands.append(("line", x1, y1, x2, y2, color, width))
@@ -138,91 +138,91 @@ def _draw_grids_plan(commands, grids, fit, view_bottom):
             _grid_bubble(commands, x, y - 11, g.name)
 
 
-def building_view(view, nave, inputs, width, height):
-    """Commands for one of VIEWS. `nave` is the generator output for `inputs`."""
+def building_view(view, building, inputs, width, height):
+    """Commands for one of VIEWS. `building` is the generator output for `inputs`."""
     commands = [("poly", [(0, 0), (width, 0), (width, height), (0, height)], PAPER, None, 0)]
-    elements = nave.elementos
-    kinds = {e.tipo for e in elements}
-    ancho = nave.ancho
-    half = ancho / 2.0
+    elements = building.elements
+    kinds = {e.kind for e in elements}
+    building_width = building.width
+    half = building_width / 2.0
 
     if view == "3D":
-        pts = [_iso(p) for e in elements for p in (e.punto_inicio, e.punto_fin)]
+        pts = [_iso(p) for e in elements for p in (e.start, e.end)]
         fit = _Fit(pts, width, height, bottom_extra=70)
         _draw_segments(commands, elements, _iso, fit)
         # ground outline
-        corners = [(0, 0, 0), (ancho, 0, 0), (ancho, nave.longitud_total, 0), (0, nave.longitud_total, 0)]
+        corners = [(0, 0, 0), (building_width, 0, 0), (building_width, building.total_length, 0), (0, building.total_length, 0)]
         poly = [fit(*_iso(c)) for c in corners]
         commands.insert(1, ("poly", poly, (241, 245, 249), FAINT, 1.0))
     elif view == "Frame":
-        first = [e for e in elements if abs(e.punto_inicio[1]) < 1e-6 and abs(e.punto_fin[1]) < 1e-6
-                 and e.tipo in ("columna", "viga")]
-        pts = [(p[0], p[2]) for e in first for p in (e.punto_inicio, e.punto_fin)]
-        pts += [(-0.8, 0.0), (ancho + 0.8, 0.0)]
+        first = [e for e in elements if abs(e.start[1]) < 1e-6 and abs(e.end[1]) < 1e-6
+                 and e.kind in ("column", "beam")]
+        pts = [(p[0], p[2]) for e in first for p in (e.start, e.end)]
+        pts += [(-0.8, 0.0), (building_width + 0.8, 0.0)]
         fit = _Fit(pts, width, height, margin=46, bottom_extra=60)
         gx1, gy = fit(-0.8, 0.0)
-        gx2, _ = fit(ancho + 0.8, 0.0)
+        gx2, _ = fit(building_width + 0.8, 0.0)
         commands.append(("line", gx1, gy, gx2, gy, GROUND, 1.5))
         _draw_segments(commands, first, lambda p: (p[0], p[2]), fit)
         # members seen end-on (girts, roof struts, purlins, laterals): dots on the frame
         for e in elements:
-            if e.tipo in ("girt", "roof_strut", "roof_purlin") and abs(e.punto_inicio[1] - min(
-                    q.punto_inicio[1] for q in elements if q.tipo == e.tipo and q.perfil == e.perfil)) < 1e-6:
-                _, color, _ = KIND_STYLE[e.tipo]
-                x, y = fit(e.punto_inicio[0], e.punto_inicio[2])
+            if e.kind in ("girt", "roof_strut", "roof_purlin") and abs(e.start[1] - min(
+                    q.start[1] for q in elements if q.kind == e.kind and q.profile == e.profile)) < 1e-6:
+                _, color, _ = KIND_STYLE[e.kind]
+                x, y = fit(e.start[0], e.start[2])
                 commands.append(("circle", x, y, 3.2, color, None, 0))
         top = max(p[1] for p in pts)
         x_l, y_g = fit(0.0, 0.0)
-        x_r, _ = fit(ancho, 0.0)
-        _dimension_h(commands, x_l, x_r, y_g + 24, "{:.2f} m".format(ancho))
-        left_top = [e for e in first if e.tipo == "columna"]
+        x_r, _ = fit(building_width, 0.0)
+        _dimension_h(commands, x_l, x_r, y_g + 24, "{:.2f} m".format(building_width))
+        left_top = [e for e in first if e.kind == "column"]
         if left_top:
-            z_left = max(e.punto_fin[2] for e in left_top if abs(e.punto_fin[0]) < 1e-6)
+            z_left = max(e.end[2] for e in left_top if abs(e.end[0]) < 1e-6)
             xx, yy = fit(0.0, z_left)
             _dimension_v(commands, xx - 20, y_g, yy, "{:.2f} m".format(z_left))
-        if inputs.roof_type != models.RoofType.PLANO:
-            commands.append(("text", width - 14, 22, "roof angle {:.1f}°".format(math.degrees(nave.angulo_offset)), MUTED, 12, "r"))
-        kinds = kinds & {"columna", "viga", "girt", "roof_strut", "roof_purlin"}
+        if inputs.roof_type != models.RoofType.FLAT:
+            commands.append(("text", width - 14, 22, "roof angle {:.1f}°".format(math.degrees(building.slope_angle)), MUTED, 12, "r"))
+        kinds = kinds & {"column", "beam", "girt", "roof_strut", "roof_purlin"}
     elif view in ("Left face", "Right face"):
         is_left = view == "Left face"
-        x_face = 0.0 if is_left else ancho
+        x_face = 0.0 if is_left else building_width
 
         def on_face(e):
-            return all(abs(p[0] - x_face) < max(0.4, ancho * 0.02) for p in (e.punto_inicio, e.punto_fin))
-        face = [e for e in elements if on_face(e) and e.tipo in ("columna", "girt", "brace_lateral_x", "brace_lateral_k")]
-        pts = [(p[1], p[2]) for e in face for p in (e.punto_inicio, e.punto_fin)] + [(0.0, 0.0), (nave.longitud_total, 0.0)]
+            return all(abs(p[0] - x_face) < max(0.4, building_width * 0.02) for p in (e.start, e.end))
+        face = [e for e in elements if on_face(e) and e.kind in ("column", "girt", "brace_lateral_x", "brace_lateral_k")]
+        pts = [(p[1], p[2]) for e in face for p in (e.start, e.end)] + [(0.0, 0.0), (building.total_length, 0.0)]
         fit = _Fit(pts, width, height, margin=46, bottom_extra=60)
         z_top = max(p[1] for p in pts)
-        for g in nave.grids:
+        for g in building.grids:
             if g.kind == "transversal":     # frame lines seen end-on: vertical lines with the letter on top
                 gx, gy0 = fit(g.start[1], 0.0)
                 _, gy1 = fit(g.start[1], z_top)
                 commands.append(("line", gx, gy0, gx, gy1 - 14, GRID_COLOR, 0.8))
                 _grid_bubble(commands, gx, gy1 - 24, g.name)
         gx1, gy = fit(0.0, 0.0)
-        gx2, _ = fit(nave.longitud_total, 0.0)
+        gx2, _ = fit(building.total_length, 0.0)
         commands.append(("line", gx1 - 14, gy, gx2 + 14, gy, GROUND, 1.5))
         _draw_segments(commands, face, lambda p: (p[1], p[2]), fit)
         # roof edge: the eave line over the frames
         _dimension_h(commands, gx1, gx2, gy + 24, "{:.2f} m  ({} bays of {:.2f} m)".format(
-            nave.longitud_total, inputs.n_modulos, inputs.separacion))
-        kinds = {e.tipo for e in face}
+            building.total_length, inputs.bay_count, inputs.bay_spacing))
+        kinds = {e.kind for e in face}
     else:  # Roof plan
-        roof = [e for e in elements if e.tipo in ("viga", "roof_strut", "roof_purlin", "brace_roof_x", "columna")]
-        pts = [(p[0], p[1]) for e in roof for p in (e.punto_inicio, e.punto_fin)]
-        pts += [g.start for g in nave.grids] + [g.end for g in nave.grids]
+        roof = [e for e in elements if e.kind in ("beam", "roof_strut", "roof_purlin", "brace_roof_x", "column")]
+        pts = [(p[0], p[1]) for e in roof for p in (e.start, e.end)]
+        pts += [g.start for g in building.grids] + [g.end for g in building.grids]
         fit = _Fit(pts, width, height, margin=46, bottom_extra=60)
-        _draw_grids_plan(commands, nave.grids, fit, height)
+        _draw_grids_plan(commands, building.grids, fit, height)
         _draw_segments(commands, roof, lambda p: (p[0], p[1]), fit,
-                       skip=lambda e: e.tipo == "columna")
+                       skip=lambda e: e.kind == "column")
         for e in roof:
-            if e.tipo == "columna":
-                x, y = fit(e.punto_inicio[0], e.punto_inicio[1])
+            if e.kind == "column":
+                x, y = fit(e.start[0], e.start[1])
                 commands.append(("poly", [(x - 3, y - 3), (x + 3, y - 3), (x + 3, y + 3), (x - 3, y + 3)], INK, None, 0))
         x_l, y_b = fit(0.0, 0.0)
-        x_r, _ = fit(ancho, 0.0)
-        _dimension_h(commands, x_l, x_r, y_b + 24, "{:.2f} m".format(ancho))
-        kinds = {e.tipo for e in roof} - {"columna"}
+        x_r, _ = fit(building_width, 0.0)
+        _dimension_h(commands, x_l, x_r, y_b + 24, "{:.2f} m".format(building_width))
+        kinds = {e.kind for e in roof} - {"column"}
 
     _legend(commands, kinds, width, height)
     return commands

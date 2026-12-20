@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # The only file that talks to the Revit API.
-# Takes a NaveGeometria and materialises its elements in the model.
+# Takes a BuildingGeometry and materialises its elements in the model.
 
 import clr
 clr.AddReference('RevitAPI')
@@ -138,14 +138,14 @@ def _set_beam_justification(beam, z_justification=0):
     beam.get_Parameter(BuiltInParameter.Y_OFFSET_VALUE).Set(0.0)
     beam.get_Parameter(BuiltInParameter.Z_OFFSET_VALUE).Set(0.0)
 
-def _to_line(elemento: models.ElementoEstructural, level_base):
+def _to_line(element: models.StructuralElement, level_base):
     """Revit line (feet, absolute elevation) of an element's reference line."""
-    start = XYZ(m_to_ft(elemento.punto_inicio[0]),
-                m_to_ft(elemento.punto_inicio[1]),
-                m_to_ft(elemento.punto_inicio[2]) + level_base.Elevation)
-    end = XYZ(m_to_ft(elemento.punto_fin[0]),
-              m_to_ft(elemento.punto_fin[1]),
-              m_to_ft(elemento.punto_fin[2]) + level_base.Elevation)
+    start = XYZ(m_to_ft(element.start[0]),
+                m_to_ft(element.start[1]),
+                m_to_ft(element.start[2]) + level_base.Elevation)
+    end = XYZ(m_to_ft(element.end[0]),
+              m_to_ft(element.end[1]),
+              m_to_ft(element.end[2]) + level_base.Elevation)
     return Line.CreateBound(start, end)
 
 def _disallow_joins(element):
@@ -159,28 +159,28 @@ def _disallow_joins(element):
 
 # Element creation
 
-def _crear_columna(doc, elemento: models.ElementoEstructural,
-                   symbol, level_base, level_top, alto: float):
+def _create_column(doc, element: models.StructuralElement,
+                   symbol, level_base, level_top, eave_height: float):
     """Creates a structural column and sets its parameters."""
-    col = doc.Create.NewFamilyInstance(_to_line(elemento, level_base), symbol, level_base, StructuralType.Column)
-    col.get_Parameter(BuiltInParameter.STRUCTURAL_BEND_DIR_ANGLE).Set(math.radians(elemento.rotacion))
+    col = doc.Create.NewFamilyInstance(_to_line(element, level_base), symbol, level_base, StructuralType.Column)
+    col.get_Parameter(BuiltInParameter.STRUCTURAL_BEND_DIR_ANGLE).Set(math.radians(element.rotation))
 
-    desnivel_m = elemento.punto_fin[2] - alto
-    offset_ft = m_to_ft(desnivel_m)
+    height_difference_m = element.end[2] - eave_height
+    offset_ft = m_to_ft(height_difference_m)
 
     col.get_Parameter(BuiltInParameter.FAMILY_TOP_LEVEL_PARAM).Set(level_top.Id)
     col.get_Parameter(BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM).Set(offset_ft)
-    col.LookupParameter("Mark").Set(elemento.marca)
+    col.LookupParameter("Mark").Set(element.mark)
 
-def _crear_viga(doc, elemento: models.ElementoEstructural, symbol, level_base, level_top):
+def _create_beam(doc, element: models.StructuralElement, symbol, level_base, level_top):
     """Creates a structural beam with the standard justification."""
-    viga = doc.Create.NewFamilyInstance(_to_line(elemento, level_base), symbol, level_top, StructuralType.Beam)
-    _set_beam_justification(viga)
-    viga.LookupParameter("Mark").Set(elemento.marca)
+    beam = doc.Create.NewFamilyInstance(_to_line(element, level_base), symbol, level_top, StructuralType.Beam)
+    _set_beam_justification(beam)
+    beam.LookupParameter("Mark").Set(element.mark)
 
 def _create_girt_levels(doc, level_base, girt_heights: list[float]) -> dict:
     """Creates one reference Level per girt height.
-    Returns {rounded height (m): Level} for _crear_girt to use."""
+    Returns {rounded height (m): Level} for _create_girt to use."""
     girt_levels = {}
     for index, height in enumerate(girt_heights, start=1):
         elevation_ft = level_base.Elevation + m_to_ft(height)
@@ -189,31 +189,31 @@ def _create_girt_levels(doc, level_base, girt_heights: list[float]) -> dict:
         girt_levels[round(height, 6)] = new_level
     return girt_levels
 
-def _crear_girt(doc, elemento: models.ElementoEstructural, symbol, level_base, girt_level):
+def _create_girt(doc, element: models.StructuralElement, symbol, level_base, girt_level):
     """Creates a girt (lateral strut). Always horizontal, no angular compensation."""
-    girt = doc.Create.NewFamilyInstance(_to_line(elemento, level_base), symbol, girt_level, StructuralType.Beam)
+    girt = doc.Create.NewFamilyInstance(_to_line(element, level_base), symbol, girt_level, StructuralType.Beam)
     _set_beam_justification(girt, z_justification=1)  # Center
-    girt.LookupParameter("Mark").Set(elemento.marca)
+    girt.LookupParameter("Mark").Set(element.mark)
 
-def _crear_roof_strut(doc, elemento: models.ElementoEstructural, symbol, level_base, level_top):
+def _create_roof_strut(doc, element: models.StructuralElement, symbol, level_base, level_top):
     """Creates a roof strut. Horizontal in y; its z already includes the roof slope
     (resolved in building_generator.py)."""
-    strut = doc.Create.NewFamilyInstance(_to_line(elemento, level_base), symbol, level_top, StructuralType.Beam)
+    strut = doc.Create.NewFamilyInstance(_to_line(element, level_base), symbol, level_top, StructuralType.Beam)
     _set_beam_justification(strut, z_justification=1)  # Center, same as the girt
-    strut.LookupParameter("Mark").Set(elemento.marca)
+    strut.LookupParameter("Mark").Set(element.mark)
 
-def _crear_arriostramiento(doc, elemento: models.ElementoEstructural, symbol, level_base):
+def _create_brace(doc, element: models.StructuralElement, symbol, level_base):
     """Creates one piece of a primary bracing diagonal (lateral X/K or roof X).
     Uses StructuralType.Brace, Revit's dedicated type for diagonals. The reference line is the centre
     of the section's enveloping rectangle (Center / Center justification, so it does not depend on
     the rotation); the Cross-Section Rotation orients the legs / web as resolved by the generator.
     Returns the created element."""
-    brace = doc.Create.NewFamilyInstance(_to_line(elemento, level_base), symbol, level_base, StructuralType.Brace)
+    brace = doc.Create.NewFamilyInstance(_to_line(element, level_base), symbol, level_base, StructuralType.Brace)
     # The ends sit on gusset plates, not on beams: no automatic join / cutback
     _disallow_joins(brace)
     _set_beam_justification(brace, z_justification=1)  # Center, same as girts / struts
-    brace.get_Parameter(BuiltInParameter.STRUCTURAL_BEND_DIR_ANGLE).Set(math.radians(elemento.rotacion))
-    brace.LookupParameter("Mark").Set(elemento.marca)
+    brace.get_Parameter(BuiltInParameter.STRUCTURAL_BEND_DIR_ANGLE).Set(math.radians(element.rotation))
+    brace.LookupParameter("Mark").Set(element.mark)
     return brace
 
 def _align_section_center(doc, element, center_m, level_base, tolerance_ft=0.003):
@@ -234,19 +234,19 @@ def _align_section_center(doc, element, center_m, level_base, tolerance_ft=0.003
     if abs(delta_x) > tolerance_ft or abs(delta_z) > tolerance_ft:
         ElementTransformUtils.MoveElement(doc, element.Id, XYZ(delta_x, 0.0, delta_z))
 
-def _crear_correa_techo(doc, elemento: models.ElementoEstructural, symbol, level_base, level_top):
+def _create_roof_purlin(doc, element: models.StructuralElement, symbol, level_base, level_top):
     """Creates a roof purlin: horizontal in y, Top justification (same as the main beams) and
     Cross-Section Rotation equal to the roof slope (already resolved in building_generator.py,
     including the web side)."""
-    purlin = doc.Create.NewFamilyInstance(_to_line(elemento, level_base), symbol, level_top, StructuralType.Beam)
+    purlin = doc.Create.NewFamilyInstance(_to_line(element, level_base), symbol, level_top, StructuralType.Beam)
     # The purlin ends coincide with the faces of the end-frame beams: without this Revit joins
     # the ends automatically and applies a cutback, shortening the purlin.
     StructuralFramingUtils.DisallowJoinAtEnd(purlin, 0)
     StructuralFramingUtils.DisallowJoinAtEnd(purlin, 1)
     _set_beam_justification(purlin, z_justification=0)  # Top
-    purlin.get_Parameter(BuiltInParameter.STRUCTURAL_BEND_DIR_ANGLE).Set(math.radians(elemento.rotacion))
-    purlin.LookupParameter("Mark").Set(elemento.marca)
-    _align_section_center(doc, purlin, elemento.centro_seccion, level_base)
+    purlin.get_Parameter(BuiltInParameter.STRUCTURAL_BEND_DIR_ANGLE).Set(math.radians(element.rotation))
+    purlin.LookupParameter("Mark").Set(element.mark)
+    _align_section_center(doc, purlin, element.section_center, level_base)
 
 def _solid_centroid(element):
     """Centroid (feet) of the element's solid geometry, or None when Revit cannot provide it."""
@@ -274,32 +274,32 @@ def check_brace_placement(doc, created, level_base, tolerance_m=PLACEMENT_CHECK_
     predicted from the section outline: bounding-box centre and size (position and out-of-plane
     layer), and the centroid of the solid (which way an L points). A large deviation means Revit
     placed or rotated a section differently from what the generator assumed.
-    `created` is a list of (revit element, ElementoEstructural). Returns a list of warning strings."""
+    `created` is a list of (revit element, StructuralElement). Returns a list of warning strings."""
     if not created:
         return []
     doc.Regenerate()
     tolerance_ft = m_to_ft(tolerance_m)
     deviations = []
-    for element, elemento in created:
-        box = element.get_BoundingBox(None)
-        if box is None or elemento.centro_seccion is None:
+    for revit_element, planned in created:
+        box = revit_element.get_BoundingBox(None)
+        if box is None or planned.section_center is None:
             continue
-        expected_center = (m_to_ft(elemento.centro_seccion[0]),
-                           m_to_ft(elemento.centro_seccion[1]),
-                           m_to_ft(elemento.centro_seccion[2]) + level_base.Elevation)
+        expected_center = (m_to_ft(planned.section_center[0]),
+                           m_to_ft(planned.section_center[1]),
+                           m_to_ft(planned.section_center[2]) + level_base.Elevation)
         actual_center = ((box.Min.X + box.Max.X) / 2, (box.Min.Y + box.Max.Y) / 2, (box.Min.Z + box.Max.Z) / 2)
         worst = max(abs(e - a) for e, a in zip(expected_center, actual_center))
-        if elemento.bbox_size is not None:
+        if planned.bbox_size is not None:
             actual_size = (box.Max.X - box.Min.X, box.Max.Y - box.Min.Y, box.Max.Z - box.Min.Z)
-            worst = max(worst, max(abs(m_to_ft(e) - a) for e, a in zip(elemento.bbox_size, actual_size)))
-        if elemento.centroid is not None:
-            centroid = _solid_centroid(element)
+            worst = max(worst, max(abs(m_to_ft(e) - a) for e, a in zip(planned.bbox_size, actual_size)))
+        if planned.centroid is not None:
+            centroid = _solid_centroid(revit_element)
             if centroid is not None:
-                expected_centroid = (m_to_ft(elemento.centroid[0]), m_to_ft(elemento.centroid[1]),
-                                     m_to_ft(elemento.centroid[2]) + level_base.Elevation)
+                expected_centroid = (m_to_ft(planned.centroid[0]), m_to_ft(planned.centroid[1]),
+                                     m_to_ft(planned.centroid[2]) + level_base.Elevation)
                 worst = max(worst, max(abs(e - a) for e, a in zip(expected_centroid, centroid)))
         if worst > tolerance_ft:
-            deviations.append((ft_to_m(worst), elemento.marca))
+            deviations.append((ft_to_m(worst), planned.mark))
     if not deviations:
         return []
     deviations.sort(reverse=True)
@@ -328,8 +328,8 @@ def build_profile_catalog(doc, inputs: models.BuildingInputs, cache: dict = None
     height = section height (h / D / Height), width = width (b / B / Width)."""
     framing = BuiltInCategory.OST_StructuralFraming
     catalog = {
-        inputs.perfil_columna: get_profile_dimensions(doc, inputs.perfil_columna, BuiltInCategory.OST_StructuralColumns, cache),
-        inputs.perfil_viga: get_profile_dimensions(doc, inputs.perfil_viga, framing, cache),
+        inputs.column_profile: get_profile_dimensions(doc, inputs.column_profile, BuiltInCategory.OST_StructuralColumns, cache),
+        inputs.beam_profile: get_profile_dimensions(doc, inputs.beam_profile, framing, cache),
     }
     extra_profiles = []
     if inputs.lateral_bracing_mode != models.LateralBracingMode.NONE:
@@ -349,13 +349,13 @@ def build_profile_catalog(doc, inputs: models.BuildingInputs, cache: dict = None
 # MAIN FUNCTION
 # -----------------------------------------------
 
-def _create_grids(doc, nave: models.NaveGeometria, level_base) -> list:
+def _create_grids(doc, building: models.BuildingGeometry, level_base) -> list:
     """Creates the grid lines of the structural axes. Names that already exist in the project are
     avoided by continuing the series (see building_generator.resolve_grid_names). Returns "Note" messages."""
-    if not nave.grids:
+    if not building.grids:
         return []
     existing = [g.Name for g in FilteredElementCollector(doc).OfClass(Grid).ToElements()]
-    grids, notes = building_generator.resolve_grid_names(nave.grids, existing)
+    grids, notes = building_generator.resolve_grid_names(building.grids, existing)
     z = level_base.Elevation
     for g in grids:
         line = Line.CreateBound(XYZ(m_to_ft(g.start[0]), m_to_ft(g.start[1]), z),
@@ -365,12 +365,12 @@ def _create_grids(doc, nave: models.NaveGeometria, level_base) -> list:
     return ["**Note** - " + n for n in notes]
 
 
-def crear_nave_en_revit(doc, nave: models.NaveGeometria,
+def create_building_in_revit(doc, building: models.BuildingGeometry,
                         inputs: models.BuildingInputs, level_base, level_top) -> list:
-    """Creates every element of `nave` in the model. Returns a list of warning strings for the
+    """Creates every element of `building` in the model. Returns a list of warning strings for the
     user (empty when everything looks as expected)."""
-    symbol_col = _find_symbol(doc, inputs.perfil_columna, BuiltInCategory.OST_StructuralColumns)
-    symbol_viga = _find_symbol(doc, inputs.perfil_viga, BuiltInCategory.OST_StructuralFraming)
+    symbol_col = _find_symbol(doc, inputs.column_profile, BuiltInCategory.OST_StructuralColumns)
+    symbol_beam = _find_symbol(doc, inputs.beam_profile, BuiltInCategory.OST_StructuralFraming)
     symbol_girt = _find_symbol(doc, inputs.girt_profile, BuiltInCategory.OST_StructuralFraming)
     symbol_roof_strut = _find_symbol(doc, inputs.roof_strut_profile, BuiltInCategory.OST_StructuralFraming)
 
@@ -387,33 +387,33 @@ def crear_nave_en_revit(doc, nave: models.NaveGeometria,
 
     warnings = []
     with revit.Transaction("Generate parametric building"):
-        level_top.Elevation = level_base.Elevation + m_to_ft(inputs.alto)
+        level_top.Elevation = level_base.Elevation + m_to_ft(inputs.eave_height)
 
-        for symbol in (symbol_col, symbol_viga, symbol_girt, symbol_roof_strut,
+        for symbol in (symbol_col, symbol_beam, symbol_girt, symbol_roof_strut,
                        symbol_brace_lateral, symbol_brace_roof, symbol_roof_purlin):
             if symbol is not None and not symbol.IsActive:
                 symbol.Activate()
 
-        girt_levels = _create_girt_levels(doc, level_base, nave.girt_heights)
+        girt_levels = _create_girt_levels(doc, level_base, building.girt_heights)
 
         braces_created = []
-        for elemento in nave.elementos:
-            if elemento.tipo == "columna":
-                _crear_columna(doc, elemento, symbol_col, level_base, level_top, inputs.alto)
-            elif elemento.tipo == "viga":
-                _crear_viga(doc, elemento, symbol_viga, level_base, level_top)
-            elif elemento.tipo == "girt":
-                girt_level = girt_levels[round(elemento.punto_inicio[2], 6)]
-                _crear_girt(doc, elemento, symbol_girt, level_base, girt_level)
-            elif elemento.tipo == "roof_strut":
-                _crear_roof_strut(doc, elemento, symbol_roof_strut, level_base, level_top)
-            elif elemento.tipo in ("brace_lateral_x", "brace_lateral_k"):
-                braces_created.append((_crear_arriostramiento(doc, elemento, symbol_brace_lateral, level_base), elemento))
-            elif elemento.tipo == "brace_roof_x":
-                braces_created.append((_crear_arriostramiento(doc, elemento, symbol_brace_roof, level_base), elemento))
-            elif elemento.tipo == "roof_purlin":
-                _crear_correa_techo(doc, elemento, symbol_roof_purlin, level_base, level_top)
+        for element in building.elements:
+            if element.kind == "column":
+                _create_column(doc, element, symbol_col, level_base, level_top, inputs.eave_height)
+            elif element.kind == "beam":
+                _create_beam(doc, element, symbol_beam, level_base, level_top)
+            elif element.kind == "girt":
+                girt_level = girt_levels[round(element.start[2], 6)]
+                _create_girt(doc, element, symbol_girt, level_base, girt_level)
+            elif element.kind == "roof_strut":
+                _create_roof_strut(doc, element, symbol_roof_strut, level_base, level_top)
+            elif element.kind in ("brace_lateral_x", "brace_lateral_k"):
+                braces_created.append((_create_brace(doc, element, symbol_brace_lateral, level_base), element))
+            elif element.kind == "brace_roof_x":
+                braces_created.append((_create_brace(doc, element, symbol_brace_roof, level_base), element))
+            elif element.kind == "roof_purlin":
+                _create_roof_purlin(doc, element, symbol_roof_purlin, level_base, level_top)
 
         warnings.extend(check_brace_placement(doc, braces_created, level_base))
-        warnings.extend(_create_grids(doc, nave, level_base))
+        warnings.extend(_create_grids(doc, building, level_base))
     return warnings

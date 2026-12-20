@@ -13,8 +13,8 @@ EXT = bg.GRID_EXTENSION          # 2 m beyond the building at each end
 
 def grids_of(make_inputs, catalog, **extra):
     """Default building: 12 m wide, 4 bays of 5 m (length 20 m), 4 roof cells -> numeric axes at x = 0, 3, 6, 9, 12."""
-    inputs = make_inputs(roof_type=models.RoofType.PLANO, **extra)
-    return bg.generar_nave(inputs, catalog).grids
+    inputs = make_inputs(roof_type=models.RoofType.FLAT, **extra)
+    return bg.generate_building(inputs, catalog).grids
 
 
 def letters(grids):
@@ -88,13 +88,13 @@ def test_a_single_roof_cell_leaves_only_the_two_column_lines(make_inputs, catalo
 
 def test_grids_exist_without_any_bracing_and_for_every_roof_type(make_inputs, catalog):
     for roof_type in models.RoofType:
-        extra = dict(lado_bajo="izq", alto_secundario=4.5) if roof_type == models.RoofType.UNA_AGUA else {}
+        extra = dict(low_side="left", low_column_height=4.5) if roof_type == models.RoofType.MONO_PITCH else {}
         inputs = make_inputs(roof_type=roof_type, **extra)
-        assert len(bg.generar_nave(inputs, catalog).grids) == 10
+        assert len(bg.generate_building(inputs, catalog).grids) == 10
 
 
 def test_more_than_26_frames_continue_with_double_letters(make_inputs, catalog):
-    g = letters(grids_of(make_inputs, catalog, n_modulos=30))
+    g = letters(grids_of(make_inputs, catalog, bay_count=30))
     assert len(g) == 31
     assert g["Z"].index == 25 and g["AA"].index == 26 and g["AE"].index == 30
     assert g["AA"].start[1] == pytest.approx(26 * 5.0)

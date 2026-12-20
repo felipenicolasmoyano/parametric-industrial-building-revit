@@ -18,10 +18,10 @@ def test_default_inputs_are_valid_and_have_no_bracing_nor_purlins(make_inputs):
 
 
 @pytest.mark.parametrize("field, mode", [
-    ("lateral_bracing_mode", models.LateralBracingMode.EXTREMOS),
-    ("lateral_bracing_mode", models.LateralBracingMode.EXTREMOS_INTERMEDIA),
-    ("roof_bracing_mode", models.RoofBracingMode.EXTREMOS),
-    ("roof_bracing_mode", models.RoofBracingMode.TODOS),
+    ("lateral_bracing_mode", models.LateralBracingMode.END_BAYS),
+    ("lateral_bracing_mode", models.LateralBracingMode.END_AND_MIDDLE_BAYS),
+    ("roof_bracing_mode", models.RoofBracingMode.END_BAYS),
+    ("roof_bracing_mode", models.RoofBracingMode.ALL_BAYS),
 ])
 def test_bracing_without_a_profile_is_rejected(make_inputs, field, mode):
     with pytest.raises(ValueError, match="profile is required"):
@@ -29,8 +29,8 @@ def test_bracing_without_a_profile_is_rejected(make_inputs, field, mode):
 
 
 def test_bracing_with_a_profile_is_accepted(make_inputs):
-    make_inputs(lateral_bracing_mode=models.LateralBracingMode.EXTREMOS, lateral_brace=brace())
-    make_inputs(roof_bracing_mode=models.RoofBracingMode.EXTREMOS, roof_brace=brace())
+    make_inputs(lateral_bracing_mode=models.LateralBracingMode.END_BAYS, lateral_brace=brace())
+    make_inputs(roof_bracing_mode=models.RoofBracingMode.END_BAYS, roof_brace=brace())
 
 
 def test_a_profile_set_on_a_disabled_bracing_group_is_not_an_error(make_inputs):
@@ -40,21 +40,21 @@ def test_a_profile_set_on_a_disabled_bracing_group_is_not_an_error(make_inputs):
 @pytest.mark.parametrize("kwargs", [{"plate_thickness": -0.001}, {"tie_plate_thickness": -0.001}])
 def test_negative_plate_thickness_is_rejected(make_inputs, kwargs):
     with pytest.raises(ValueError, match="cannot be negative"):
-        make_inputs(lateral_bracing_mode=models.LateralBracingMode.EXTREMOS, lateral_brace=brace(**kwargs))
+        make_inputs(lateral_bracing_mode=models.LateralBracingMode.END_BAYS, lateral_brace=brace(**kwargs))
     with pytest.raises(ValueError, match="cannot be negative"):
-        make_inputs(roof_bracing_mode=models.RoofBracingMode.EXTREMOS, roof_brace=brace(**kwargs))
+        make_inputs(roof_bracing_mode=models.RoofBracingMode.END_BAYS, roof_brace=brace(**kwargs))
 
 
 def test_zero_plate_thickness_is_allowed(make_inputs):
-    make_inputs(lateral_bracing_mode=models.LateralBracingMode.EXTREMOS,
+    make_inputs(lateral_bracing_mode=models.LateralBracingMode.END_BAYS,
                 lateral_brace=brace(plate_thickness=0.0, tie_plate_thickness=0.0))
 
 
 def test_the_error_names_the_group_that_failed(make_inputs):
     with pytest.raises(ValueError, match="Roof bracing"):
-        make_inputs(roof_bracing_mode=models.RoofBracingMode.EXTREMOS, roof_brace=brace(plate_thickness=-1.0))
+        make_inputs(roof_bracing_mode=models.RoofBracingMode.END_BAYS, roof_brace=brace(plate_thickness=-1.0))
     with pytest.raises(ValueError, match="Lateral bracing"):
-        make_inputs(lateral_bracing_mode=models.LateralBracingMode.EXTREMOS, lateral_brace=brace(plate_thickness=-1.0))
+        make_inputs(lateral_bracing_mode=models.LateralBracingMode.END_BAYS, lateral_brace=brace(plate_thickness=-1.0))
 
 
 @pytest.mark.parametrize("kwargs, message", [

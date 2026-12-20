@@ -3,146 +3,146 @@
 # structural elements. No Revit imports (this layer is meant to be reusable outside Revit).
 # Coordinate system:
 # x -> transversal (building width)
-# y -> longitudinal (building length, i * separacion)
+# y -> longitudinal (building length, i * bay_spacing)
 # z -> vertical (height)
 
 import models
 import math
 import brace_sections as bs
 
-def cal_frame(inputs: models.BuildingInputs) -> models.PorticoPoints:
-    ang_rad = math.radians(inputs.angulo)
-    x_izq = 0.0
-    x_der = inputs.ancho
+def calculate_frame(inputs: models.BuildingInputs) -> models.FramePoints:
+    ang_rad = math.radians(inputs.roof_angle)
+    x_left = 0.0
+    x_right = inputs.width
 
-    if inputs.roof_type == models.RoofType.DOS_AGUAS:
-        z_col = inputs.alto
-        z_cumbrera = inputs.alto + (inputs.ancho / 2) * math.tan(ang_rad)
-        return models.PorticoPoints(
-            base_izq = (x_izq, 0.0),
-            top_izq = (x_izq, z_col),
-            base_der = (x_der, 0.0),
-            top_der = (x_der, z_col),
-            cumbrera = (inputs.ancho / 2, z_cumbrera)
+    if inputs.roof_type == models.RoofType.GABLE:
+        z_column = inputs.eave_height
+        z_ridge = inputs.eave_height + (inputs.width / 2) * math.tan(ang_rad)
+        return models.FramePoints(
+            base_left = (x_left, 0.0),
+            top_left = (x_left, z_column),
+            base_right = (x_right, 0.0),
+            top_right = (x_right, z_column),
+            ridge = (inputs.width / 2, z_ridge)
         )
-    elif inputs.roof_type == models.RoofType.UNA_AGUA:
-        if inputs.alto_secundario is None:
-            alto_secundario = inputs.alto - inputs.ancho * math.tan(ang_rad)
+    elif inputs.roof_type == models.RoofType.MONO_PITCH:
+        if inputs.low_column_height is None:
+            low_column_height = inputs.eave_height - inputs.width * math.tan(ang_rad)
         else:
-            alto_secundario = inputs.alto_secundario
+            low_column_height = inputs.low_column_height
         
-        if (inputs.lado_bajo == "izq"):
-            z_izq = alto_secundario
-            z_der = inputs.alto
+        if (inputs.low_side == "left"):
+            z_left_col = low_column_height
+            z_right_col = inputs.eave_height
         else:
-            z_izq = inputs.alto
-            z_der = alto_secundario
-        return models.PorticoPoints(
-            base_izq = (x_izq, 0.0),
-            top_izq =  (x_izq, z_izq),
-            base_der = (x_der, 0.0),
-            top_der =  (x_der, z_der),
-            cumbrera = None
+            z_left_col = inputs.eave_height
+            z_right_col = low_column_height
+        return models.FramePoints(
+            base_left = (x_left, 0.0),
+            top_left =  (x_left, z_left_col),
+            base_right = (x_right, 0.0),
+            top_right =  (x_right, z_right_col),
+            ridge = None
         )
-    elif inputs.roof_type == models.RoofType.PLANO:
-        z_col = inputs.alto
-        return models.PorticoPoints(
-            base_izq = (x_izq, 0.0),
-            top_izq =  (x_izq, z_col),
-            base_der = (x_der, 0.0),
-            top_der =  (x_der, z_col),
-            cumbrera = None
+    elif inputs.roof_type == models.RoofType.FLAT:
+        z_column = inputs.eave_height
+        return models.FramePoints(
+            base_left = (x_left, 0.0),
+            top_left =  (x_left, z_column),
+            base_right = (x_right, 0.0),
+            top_right =  (x_right, z_column),
+            ridge = None
         )
     
-def generar_nave(inputs: models.BuildingInputs,
-                 profile_catalog: dict[str, models.ProfileDimensions]) -> models.NaveGeometria:
-    portico = cal_frame(inputs)
-    elementos = []
-    n_frame = inputs.n_modulos + 1 # n bays -> n + 1 frames
+def generate_building(inputs: models.BuildingInputs,
+                 profile_catalog: dict[str, models.ProfileDimensions]) -> models.BuildingGeometry:
+    frame = calculate_frame(inputs)
+    elements = []
+    n_frame = inputs.bay_count + 1 # n bays -> n + 1 frames
 
     # slope of the first roof plane; used to find the rafter axis below the top face
-    if portico.cumbrera is not None:
-        p1, p2 = portico.top_izq, portico.cumbrera
+    if frame.ridge is not None:
+        p1, p2 = frame.top_left, frame.ridge
     else:
-        p1, p2 = portico.top_izq, portico.top_der
+        p1, p2 = frame.top_left, frame.top_right
     delta_z = abs(p2[1] - p1[1])
     delta_x = abs(p2[0] - p1[0])
-    angulo_offset = math.atan2(delta_z, delta_x)
+    slope_angle = math.atan2(delta_z, delta_x)
 
     for i in range(n_frame):
-        y = i * inputs.separacion
+        y = i * inputs.bay_spacing
         num = f"{i + 1:02d}"
 
         # left column
-        elementos.append(models.ElementoEstructural(
-            marca = f"LZN_CP_{num}",
-            tipo = "columna",
-            punto_inicio = (portico.base_izq[0], y, portico.base_izq[1]),
-            punto_fin = (portico.top_izq[0], y, portico.top_izq[1]),
-            perfil = inputs.perfil_columna,
-            rotacion = 90.0,
+        elements.append(models.StructuralElement(
+            mark = f"LZN_CP_{num}",
+            kind = "column",
+            start = (frame.base_left[0], y, frame.base_left[1]),
+            end = (frame.top_left[0], y, frame.top_left[1]),
+            profile = inputs.column_profile,
+            rotation = 90.0,
             top_offset = 0.0
         ))
 
         # right column
-        elementos.append(models.ElementoEstructural(
-            marca = f"LZP_CP_{num}",
-            tipo = "columna",
-            punto_inicio = (portico.base_der[0], y, portico.base_der[1]),
-            punto_fin = (portico.top_der[0], y, portico.top_der[1]),
-            perfil = inputs.perfil_columna,
-            rotacion = 90.0,
+        elements.append(models.StructuralElement(
+            mark = f"LZP_CP_{num}",
+            kind = "column",
+            start = (frame.base_right[0], y, frame.base_right[1]),
+            end = (frame.top_right[0], y, frame.top_right[1]),
+            profile = inputs.column_profile,
+            rotation = 90.0,
             top_offset = 0.0
         ))
 
         # beams (rafters)
-        if inputs.roof_type == models.RoofType.DOS_AGUAS:
-            elementos.append(models.ElementoEstructural(
-                marca = f"CZN_VP_{num}",
-                tipo = "viga",
-                punto_inicio = (portico.top_izq[0], y, portico.top_izq[1]),
-                punto_fin = (portico.cumbrera[0], y, portico.cumbrera[1]),
-                perfil = inputs.perfil_viga,
-                rotacion = 0.0,
+        if inputs.roof_type == models.RoofType.GABLE:
+            elements.append(models.StructuralElement(
+                mark = f"CZN_VP_{num}",
+                kind = "beam",
+                start = (frame.top_left[0], y, frame.top_left[1]),
+                end = (frame.ridge[0], y, frame.ridge[1]),
+                profile = inputs.beam_profile,
+                rotation = 0.0,
                 top_offset = 0.0
             ))
-            elementos.append(models.ElementoEstructural(
-                marca = f"CZP_VP_{num}",
-                tipo = "viga",
-                punto_inicio = (portico.top_der[0], y, portico.top_der[1]),
-                punto_fin = (portico.cumbrera[0], y, portico.cumbrera[1]),
-                perfil = inputs.perfil_viga,
-                rotacion = 0.0,
+            elements.append(models.StructuralElement(
+                mark = f"CZP_VP_{num}",
+                kind = "beam",
+                start = (frame.top_right[0], y, frame.top_right[1]),
+                end = (frame.ridge[0], y, frame.ridge[1]),
+                profile = inputs.beam_profile,
+                rotation = 0.0,
                 top_offset = 0.0
             ))
-        else: # UNA_AGUA or PLANO: a single beam per frame
-            elementos.append(models.ElementoEstructural(
-                marca = f"RF0_VP_{num}",
-                tipo = "viga",
-                punto_inicio = (portico.top_izq[0], y, portico.top_izq[1]),
-                punto_fin = (portico.top_der[0], y, portico.top_der[1]),
-                perfil = inputs.perfil_viga,
-                rotacion = 0.0,
+        else: # MONO_PITCH or FLAT: a single beam per frame
+            elements.append(models.StructuralElement(
+                mark = f"RF0_VP_{num}",
+                kind = "beam",
+                start = (frame.top_left[0], y, frame.top_left[1]),
+                end = (frame.top_right[0], y, frame.top_right[1]),
+                profile = inputs.beam_profile,
+                rotation = 0.0,
                 top_offset = 0.0,
             ))
 
-    if inputs.roof_type == models.RoofType.DOS_AGUAS:
-        alto_max = portico.cumbrera[1]
-    elif inputs.roof_type == models.RoofType.UNA_AGUA:
-        alto_max = max(portico.top_izq[1], portico.top_der[1])
+    if inputs.roof_type == models.RoofType.GABLE:
+        peak_height = frame.ridge[1]
+    elif inputs.roof_type == models.RoofType.MONO_PITCH:
+        peak_height = max(frame.top_left[1], frame.top_right[1])
     else:
-        alto_max = portico.top_izq[1]
+        peak_height = frame.top_left[1]
 
     # --- Girts ---
-    beam_height_m = profile_catalog[inputs.perfil_viga].height
+    beam_height_m = profile_catalog[inputs.beam_profile].height
     girt_sides = [
-        ("L", portico.base_izq[0], portico.top_izq[1]),
-        ("R", portico.base_der[0], portico.top_der[1]),
+        ("L", frame.base_left[0], frame.top_left[1]),
+        ("R", frame.base_right[0], frame.top_right[1]),
     ]
 
     side_data = []
     for side_code, x_local, z_top_local in girt_sides:
-        top_strut_height = z_top_local - (beam_height_m / 2) / math.cos(angulo_offset)
+        top_strut_height = z_top_local - (beam_height_m / 2) / math.cos(slope_angle)
         side_data.append((side_code, x_local, top_strut_height))
 
     reference_height = max(s[2] for s in side_data)
@@ -169,35 +169,35 @@ def generar_nave(inputs: models.BuildingInputs,
         for height_index, height in enumerate(heights, start=1):
             all_girt_heights.add(round(height, 6))
             for bay_index in range(n_frame - 1):
-                y_start = bay_index * inputs.separacion
-                y_end = (bay_index + 1) * inputs.separacion
-                elementos.append(models.ElementoEstructural(
-                    marca=f"GRT_{side_code}_{height_index:02d}_{bay_index+1:02d}",
-                    tipo="girt",
-                    punto_inicio=(x_local, y_start, height),
-                    punto_fin=(x_local, y_end, height),
-                    perfil=inputs.girt_profile,
-                    rotacion=0.0,
+                y_start = bay_index * inputs.bay_spacing
+                y_end = (bay_index + 1) * inputs.bay_spacing
+                elements.append(models.StructuralElement(
+                    mark=f"GRT_{side_code}_{height_index:02d}_{bay_index+1:02d}",
+                    kind="girt",
+                    start=(x_local, y_start, height),
+                    end=(x_local, y_end, height),
+                    profile=inputs.girt_profile,
+                    rotation=0.0,
                     top_offset=0.0
                 ))
 
-    end_bays, middle_bays = _extremos_e_intermedios(inputs.n_modulos)
+    end_bays, middle_bays = _end_and_middle_bays(inputs.bay_count)
 
     # --- Lateral primary bracing ---
     # The lateral face is a grid: columns = longitudinal bays, rows = the girt levels of
     # that side (base_offset, girt 1, ..., top girt). Every selected bay gets one X (or K)
     # in EVERY row, so a braced bay carries side_bay_count crosses per face, not a single
-    # full-height one. Rows come from the girt computation above, so UNA_AGUA faces with
+    # full-height one. Rows come from the girt computation above, so MONO_PITCH faces with
     # different heights keep their own row count.
-    if inputs.lateral_bracing_mode == models.LateralBracingMode.EXTREMOS:
+    if inputs.lateral_bracing_mode == models.LateralBracingMode.END_BAYS:
         lateral_bays = end_bays
-    elif inputs.lateral_bracing_mode == models.LateralBracingMode.EXTREMOS_INTERMEDIA:
+    elif inputs.lateral_bracing_mode == models.LateralBracingMode.END_AND_MIDDLE_BAYS:
         lateral_bays = end_bays | middle_bays
     else:
         lateral_bays = set()
 
     is_k = inputs.lateral_bracing_pattern == models.BracingPattern.K
-    lateral_tipo = "brace_lateral_k" if is_k else "brace_lateral_x"
+    lateral_kind = "brace_lateral_k" if is_k else "brace_lateral_x"
     lateral_prefix = "BLK" if is_k else "BLX"
     if lateral_bays:
         lateral_layouts = bs.layouts_for_pair(profile_catalog[inputs.lateral_brace.profile], inputs.lateral_brace)
@@ -210,8 +210,8 @@ def generar_nave(inputs: models.BuildingInputs,
         # outward normal of this face: -X on the left face, +X on the right face
         normal_out = (-1.0, 0.0, 0.0) if side_code == "L" else (1.0, 0.0, 0.0)
         for bay_index in sorted(lateral_bays):
-            y_start = bay_index * inputs.separacion
-            y_end = (bay_index + 1) * inputs.separacion
+            y_start = bay_index * inputs.bay_spacing
+            y_end = (bay_index + 1) * inputs.bay_spacing
             for row_index in range(len(levels) - 1):
                 z_low = levels[row_index]
                 z_high = levels[row_index + 1]
@@ -229,43 +229,43 @@ def generar_nave(inputs: models.BuildingInputs,
                     ]
                 for diagonal_code, layout, layer, (start, end) in zip(
                         ("A", "B"), lateral_layouts, (layer_a, layer_b), diagonals):
-                    marca_base = f"{lateral_prefix}_{side_code}_{bay_index+1:02d}_{row_index+1:02d}_{diagonal_code}"
-                    elementos.extend(_brace_elements(
-                        marca_base, lateral_tipo, inputs.lateral_brace.profile, layout,
+                    mark_base = f"{lateral_prefix}_{side_code}_{bay_index+1:02d}_{row_index+1:02d}_{diagonal_code}"
+                    elements.extend(_brace_elements(
+                        mark_base, lateral_kind, inputs.lateral_brace.profile, layout,
                         start, end, normal_out, (0.0, 0.0, 1.0), layer,
                         split=(lateral_split == diagonal_code)))
 
     # --- Roof struts ---
     roof_segment = models.BracingSegment(
         lower_bound=0.0,
-        upper_bound=inputs.ancho,
+        upper_bound=inputs.width,
         bay_count=inputs.roof_strut_bay_count,
         upper_needs_element=False
     )
     roof_x_positions = calculate_bracing_positions([roof_segment])
 
     for position_index, x_local in enumerate(roof_x_positions, start=1):
-        top_z = interpolate_roof_top_z(x_local, portico)
-        strut_z = top_z - (beam_height_m / 2) / math.cos(angulo_offset)
+        top_z = interpolate_roof_top_z(x_local, frame)
+        strut_z = top_z - (beam_height_m / 2) / math.cos(slope_angle)
 
         for bay_index in range(n_frame - 1):
-            y_start = bay_index * inputs.separacion
-            y_end = (bay_index + 1) * inputs.separacion
-            elementos.append(models.ElementoEstructural(
-                marca=f"RST_{position_index:02d}_{bay_index+1:02d}",
-                tipo="roof_strut",
-                punto_inicio=(x_local, y_start, strut_z),
-                punto_fin=(x_local, y_end, strut_z),
-                perfil=inputs.roof_strut_profile,
-                rotacion=0.0,
+            y_start = bay_index * inputs.bay_spacing
+            y_end = (bay_index + 1) * inputs.bay_spacing
+            elements.append(models.StructuralElement(
+                mark=f"RST_{position_index:02d}_{bay_index+1:02d}",
+                kind="roof_strut",
+                start=(x_local, y_start, strut_z),
+                end=(x_local, y_end, strut_z),
+                profile=inputs.roof_strut_profile,
+                rotation=0.0,
                 top_offset=0.0
             ))
 
     # --- Roof primary bracing (always X, cells bounded by roof strut positions) ---
-    boundaries = sorted([0.0] + roof_x_positions + [inputs.ancho])
+    boundaries = sorted([0.0] + roof_x_positions + [inputs.width])
     cell_count = len(boundaries) - 1
     roof_cells = _select_roof_bracing_cells(
-        inputs.roof_bracing_mode, inputs.n_modulos, cell_count, end_bays, middle_bays
+        inputs.roof_bracing_mode, inputs.bay_count, cell_count, end_bays, middle_bays
     )
 
     if roof_cells:
@@ -274,12 +274,12 @@ def generar_nave(inputs: models.BuildingInputs,
         roof_split = _split_diagonal(inputs.roof_brace, roof_layouts[0])
 
     for bay_index, cell_index in sorted(roof_cells):
-        y_start = bay_index * inputs.separacion
-        y_end = (bay_index + 1) * inputs.separacion
+        y_start = bay_index * inputs.bay_spacing
+        y_end = (bay_index + 1) * inputs.bay_spacing
         x_left = boundaries[cell_index]
         x_right = boundaries[cell_index + 1]
-        z_left = _roof_brace_z(x_left, portico, beam_height_m, angulo_offset)
-        z_right = _roof_brace_z(x_right, portico, beam_height_m, angulo_offset)
+        z_left = _roof_brace_z(x_left, frame, beam_height_m, slope_angle)
+        z_right = _roof_brace_z(x_right, frame, beam_height_m, slope_angle)
         diagonals = [
             ((x_left, y_start, z_left), (x_right, y_end, z_right)),
             ((x_left, y_end, z_left), (x_right, y_start, z_right)),
@@ -289,21 +289,21 @@ def generar_nave(inputs: models.BuildingInputs,
         normal_up, up_slope = _roof_cell_frame(x_right - x_left, z_right - z_left)
         for diagonal_code, layout, layer, (start, end) in zip(
                 ("A", "B"), roof_layouts, (roof_layer_a, roof_layer_b), diagonals):
-            marca_base = f"BRX_{bay_index+1:02d}_{cell_index+1:02d}_{diagonal_code}"
-            elementos.extend(_brace_elements(
-                marca_base, "brace_roof_x", inputs.roof_brace.profile, layout,
+            mark_base = f"BRX_{bay_index+1:02d}_{cell_index+1:02d}_{diagonal_code}"
+            elements.extend(_brace_elements(
+                mark_base, "brace_roof_x", inputs.roof_brace.profile, layout,
                 start, end, normal_up, up_slope, layer, split=(roof_split == diagonal_code)))
 
     # --- Roof purlins ---
     if inputs.roof_purlin_profile:
-        elementos.extend(_generate_roof_purlins(inputs, portico, profile_catalog, n_frame))
+        elements.extend(_generate_roof_purlins(inputs, frame, profile_catalog, n_frame))
 
-    return models.NaveGeometria(
-        elementos = elementos,
-        longitud_total = inputs.n_modulos * inputs.separacion,
-        ancho = inputs.ancho,
-        alto = alto_max,
-        angulo_offset = angulo_offset,
+    return models.BuildingGeometry(
+        elements = elements,
+        total_length = inputs.bay_count * inputs.bay_spacing,
+        width = inputs.width,
+        peak_height = peak_height,
+        slope_angle = slope_angle,
         girt_heights = sorted(all_girt_heights),
         grids = _generate_grids(inputs, roof_x_positions)
     )
@@ -344,12 +344,12 @@ def _generate_grids(inputs: models.BuildingInputs, roof_x_positions: list) -> li
     """Grid lines of the structural axes. Transversal axes (one per frame, running along x) take letters;
     longitudinal axes (column lines and roof strut lines, running along y) take numbers. The chosen
     corner (plan view, +Y up) decides where A and 1 sit and in which direction the sequences grow."""
-    length = inputs.n_modulos * inputs.separacion
+    length = inputs.bay_count * inputs.bay_spacing
     from_top = inputs.grid_corner in (models.GridCorner.TOP_LEFT, models.GridCorner.TOP_RIGHT)
     from_right = inputs.grid_corner in (models.GridCorner.BOTTOM_RIGHT, models.GridCorner.TOP_RIGHT)
 
-    y_positions = [i * inputs.separacion for i in range(inputs.n_modulos + 1)]
-    x_positions = sorted({round(x, 9) for x in [0.0, inputs.ancho] + list(roof_x_positions)})
+    y_positions = [i * inputs.bay_spacing for i in range(inputs.bay_count + 1)]
+    x_positions = sorted({round(x, 9) for x in [0.0, inputs.width] + list(roof_x_positions)})
     if from_top:
         y_positions.reverse()
     if from_right:
@@ -359,7 +359,7 @@ def _generate_grids(inputs: models.BuildingInputs, roof_x_positions: list) -> li
     for index, y in enumerate(y_positions):
         grids.append(models.GridLine(
             name=grid_letters(index), kind="transversal", index=index,
-            start=(-GRID_EXTENSION, y), end=(inputs.ancho + GRID_EXTENSION, y)))
+            start=(-GRID_EXTENSION, y), end=(inputs.width + GRID_EXTENSION, y)))
     for index, x in enumerate(x_positions):
         grids.append(models.GridLine(
             name=str(index + 1), kind="longitudinal", index=index,
@@ -405,24 +405,24 @@ def series_name(kind: str, index: int) -> str:
     return grid_letters(index) if kind == "transversal" else str(index + 1)
 
 
-def _brace_elements(marca_base: str, tipo: str, profile: str, layout: "bs.SectionLayout",
+def _brace_elements(mark_base: str, kind: str, profile: str, layout: "bs.SectionLayout",
                     start: tuple, end: tuple, normal_out: tuple, up_ref: tuple,
-                    layer: float, split: bool = False) -> list[models.ElementoEstructural]:
+                    layer: float, split: bool = False) -> list[models.StructuralElement]:
     """Elements that realise one diagonal: one for a single section, two for a double-L section
     (marks get the piece number appended: ..._A1, ..._A2). A split diagonal is cut at its mid-point
     (the crossing of the X) and every piece gets 'a' / 'b' appended: ..._B1a, ..._B1b."""
     split_at = tuple((u + v) / 2 for u, v in zip(start, end)) if split else None
     elements = []
     for member in bs.diagonal_members(layout, start, end, normal_out, up_ref, layer, split_at):
-        elements.append(models.ElementoEstructural(
-            marca=marca_base + member.suffix,
-            tipo=tipo,
-            punto_inicio=member.start,
-            punto_fin=member.end,
-            perfil=profile,
-            rotacion=member.rotation,
+        elements.append(models.StructuralElement(
+            mark=mark_base + member.suffix,
+            kind=kind,
+            start=member.start,
+            end=member.end,
+            profile=profile,
+            rotation=member.rotation,
             top_offset=0.0,
-            centro_seccion=member.center,
+            section_center=member.center,
             bbox_size=member.bbox_size,
             centroid=member.centroid,
         ))
@@ -440,9 +440,9 @@ def _roof_cell_frame(chord_dx: float, chord_dz: float) -> tuple[tuple, tuple]:
     return normal_up, bs.v_unit(in_plane)
 
 
-def _generate_roof_purlins(inputs: models.BuildingInputs, portico: models.PorticoPoints,
+def _generate_roof_purlins(inputs: models.BuildingInputs, frame: models.FramePoints,
                            profile_catalog: dict[str, models.ProfileDimensions],
-                           n_frame: int) -> list[models.ElementoEstructural]:
+                           n_frame: int) -> list[models.StructuralElement]:
     """Roof purlins: members along y, parallel to the roof plane, sitting on top of the rafters.
 
     Conventions (all lengths in m, local coordinates, same as the rest of this module):
@@ -460,19 +460,19 @@ def _generate_roof_purlins(inputs: models.BuildingInputs, portico: models.Portic
     depth, width = purlin.height, purlin.width                   # D, B
     if depth <= 0 or width <= 0:
         raise ValueError("The purlin profile needs a valid depth (D) and width (B).")
-    column_depth = profile_catalog[inputs.perfil_columna].height  # h, along the frame axis (x)
-    beam_width = profile_catalog[inputs.perfil_viga].width        # b, along y
+    column_depth = profile_catalog[inputs.column_profile].height  # h, along the frame axis (x)
+    beam_width = profile_catalog[inputs.beam_profile].width        # b, along y
     y_start = -beam_width / 2
-    y_end = (n_frame - 1) * inputs.separacion + beam_width / 2
+    y_end = (n_frame - 1) * inputs.bay_spacing + beam_width / 2
 
-    # (start point, end point, start is on a column, end is on a column, marca code), x increasing
-    if portico.cumbrera is not None:
+    # (start point, end point, start is on a column, end is on a column, mark code), x increasing
+    if frame.ridge is not None:
         planes = [
-            (portico.top_izq, portico.cumbrera, True, False, "IZ"),
-            (portico.cumbrera, portico.top_der, False, True, "DE"),
+            (frame.top_left, frame.ridge, True, False, "IZ"),
+            (frame.ridge, frame.top_right, False, True, "DE"),
         ]
     else:
-        planes = [(portico.top_izq, portico.top_der, True, True, "")]
+        planes = [(frame.top_left, frame.top_right, True, True, "")]
 
     web_low = inputs.roof_purlin_web == models.PurlinWebSide.LOW
     elements = []
@@ -527,16 +527,16 @@ def _generate_roof_purlins(inputs: models.BuildingInputs, portico: models.Portic
             ref_z = base_z + depth * normal_z
             mid_x = base_x + (depth / 2) * normal_x       # centre of the section rectangle
             mid_z = base_z + (depth / 2) * normal_z
-            marca = "RPU_{}{}{:02d}".format(plane_code, "_" if plane_code else "", index)
-            elements.append(models.ElementoEstructural(
-                marca=marca,
-                tipo="roof_purlin",
-                punto_inicio=(ref_x, y_start, ref_z),
-                punto_fin=(ref_x, y_end, ref_z),
-                perfil=inputs.roof_purlin_profile,
-                rotacion=rotation,
+            mark = "RPU_{}{}{:02d}".format(plane_code, "_" if plane_code else "", index)
+            elements.append(models.StructuralElement(
+                mark=mark,
+                kind="roof_purlin",
+                start=(ref_x, y_start, ref_z),
+                end=(ref_x, y_end, ref_z),
+                profile=inputs.roof_purlin_profile,
+                rotation=rotation,
                 top_offset=0.0,
-                centro_seccion=(mid_x, (y_start + y_end) / 2, mid_z),
+                section_center=(mid_x, (y_start + y_end) / 2, mid_z),
             ))
     return elements
 
@@ -552,50 +552,50 @@ def calculate_bracing_positions(segments: list[models.BracingSegment]) -> list[f
             positions.append(segment.lower_bound + k * step)
     return positions
 
-def interpolate_roof_top_z(x_local: float, portico: models.PorticoPoints) -> float:
+def interpolate_roof_top_z(x_local: float, frame: models.FramePoints) -> float:
     """Returns the local z of the beam's TOP face at a given local x,
-    handling the ridge break for DOS_AGUAS."""
-    if portico.cumbrera is not None and x_local <= portico.cumbrera[0]:
-        p1, p2 = portico.top_izq, portico.cumbrera
-    elif portico.cumbrera is not None:
-        p1, p2 = portico.cumbrera, portico.top_der
+    handling the ridge break for GABLE."""
+    if frame.ridge is not None and x_local <= frame.ridge[0]:
+        p1, p2 = frame.top_left, frame.ridge
+    elif frame.ridge is not None:
+        p1, p2 = frame.ridge, frame.top_right
     else:
-        p1, p2 = portico.top_izq, portico.top_der
+        p1, p2 = frame.top_left, frame.top_right
 
     t = (x_local - p1[0]) / (p2[0] - p1[0])
     return p1[1] + t * (p2[1] - p1[1])
 
-def _extremos_e_intermedios(n_modulos: int) -> tuple[set[int], set[int]]:
-    """bay_index runs from 0 to n_modulos-1. Returns (end bays, middle bays).
-    End bays = first and last bay (they coincide when n_modulos == 1; the set handles it).
-    Middle bays = the central bay if n_modulos is odd, the two central bays if it is even."""
-    extremos = {0, n_modulos - 1}
-    if n_modulos % 2 == 1:
-        intermedios = {(n_modulos - 1) // 2}
+def _end_and_middle_bays(bay_count: int) -> tuple[set[int], set[int]]:
+    """bay_index runs from 0 to bay_count-1. Returns (end bays, middle bays).
+    End bays = first and last bay (they coincide when bay_count == 1; the set handles it).
+    Middle bays = the central bay if bay_count is odd, the two central bays if it is even."""
+    end_bays = {0, bay_count - 1}
+    if bay_count % 2 == 1:
+        middle_bays = {(bay_count - 1) // 2}
     else:
-        intermedios = {n_modulos // 2 - 1, n_modulos // 2}
-    return extremos, intermedios
+        middle_bays = {bay_count // 2 - 1, bay_count // 2}
+    return end_bays, middle_bays
 
-def _select_roof_bracing_cells(mode: models.RoofBracingMode, n_modulos: int, cell_count: int,
+def _select_roof_bracing_cells(mode: models.RoofBracingMode, bay_count: int, cell_count: int,
                                end_bays: set[int], middle_bays: set[int]) -> set[tuple[int, int]]:
     """Returns the set of (bay_index, cell_index) pairs that get an X brace on the roof."""
     if mode == models.RoofBracingMode.NONE:
         return set()
 
-    all_bays = set(range(n_modulos))
+    all_bays = set(range(bay_count))
     all_cells = set(range(cell_count))
     edge_cells = {0, cell_count - 1}
 
-    if mode == models.RoofBracingMode.TODOS:
+    if mode == models.RoofBracingMode.ALL_BAYS:
         full_bays = all_bays
-    elif mode in (models.RoofBracingMode.EXTREMOS_CENTRAL,
-                  models.RoofBracingMode.EXTREMOS_CENTRAL_BORDES):
+    elif mode in (models.RoofBracingMode.END_AND_MIDDLE_BAYS,
+                  models.RoofBracingMode.END_AND_MIDDLE_BAYS_PLUS_BORDERS):
         full_bays = end_bays | middle_bays
     else:
         full_bays = end_bays
 
-    with_edges = mode in (models.RoofBracingMode.EXTREMOS_BORDES,
-                          models.RoofBracingMode.EXTREMOS_CENTRAL_BORDES)
+    with_edges = mode in (models.RoofBracingMode.END_BAYS_PLUS_BORDERS,
+                          models.RoofBracingMode.END_AND_MIDDLE_BAYS_PLUS_BORDERS)
 
     cells = set()
     for bay_index in all_bays:
@@ -608,8 +608,8 @@ def _select_roof_bracing_cells(mode: models.RoofBracingMode, n_modulos: int, cel
         cells.update((bay_index, cell_index) for cell_index in selected_cells)
     return cells
 
-def _roof_brace_z(x_local: float, portico: models.PorticoPoints,
-                  beam_height_m: float, angulo_offset: float) -> float:
+def _roof_brace_z(x_local: float, frame: models.FramePoints,
+                  beam_height_m: float, slope_angle: float) -> float:
     """Same z criterion as roof struts: beam top face minus half the beam height."""
-    top_z = interpolate_roof_top_z(x_local, portico)
-    return top_z - (beam_height_m / 2) / math.cos(angulo_offset)
+    top_z = interpolate_roof_top_z(x_local, frame)
+    return top_z - (beam_height_m / 2) / math.cos(slope_angle)

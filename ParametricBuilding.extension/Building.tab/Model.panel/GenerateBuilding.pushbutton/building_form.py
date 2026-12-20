@@ -4,7 +4,7 @@
 # models.BuildingInputs. It knows nothing about how building_generator.py or revit_interface.py
 # use that data afterwards. Two optional callbacks, supplied by script.py, feed the live preview:
 #   profile_info(name)        -> models.ProfileDimensions of a Revit profile (decides which options apply)
-#   preview_geometry(inputs)  -> models.NaveGeometria (the generator output, drawn in the preview)
+#   preview_geometry(inputs)  -> models.BuildingGeometry (the generator output, drawn in the preview)
 # Without them the window still works, just without the previews.
 #
 # UI technology: System.Windows.Forms through clr / pythonnet. The other two options were ruled
@@ -44,16 +44,16 @@ import preview
 # Choices shown to the user  (label -> enum name / enum member)
 # ---------------------------------------------------------------------------------------
 
-ROOF_TYPES = [("Gable (two slopes)", "DOS_AGUAS"), ("Mono-pitch (one slope)", "UNA_AGUA"), ("Flat", "PLANO")]
-LOW_SIDES = [("Left", "izq"), ("Right", "der")]
-LATERAL_MODES = [("None", "NONE"), ("End bays", "EXTREMOS"), ("End bays + central bay(s)", "EXTREMOS_INTERMEDIA")]
+ROOF_TYPES = [("Gable (two slopes)", "GABLE"), ("Mono-pitch (one slope)", "MONO_PITCH"), ("Flat", "FLAT")]
+LOW_SIDES = [("Left", "left"), ("Right", "right")]
+LATERAL_MODES = [("None", "NONE"), ("End bays", "END_BAYS"), ("End bays + central bay(s)", "END_AND_MIDDLE_BAYS")]
 ROOF_MODES = [
     ("None", "NONE"),
-    ("End bays", "EXTREMOS"),
-    ("End bays + edge cells", "EXTREMOS_BORDES"),
-    ("End bays + central bay(s)", "EXTREMOS_CENTRAL"),
-    ("End bays + central bay(s) + edge cells", "EXTREMOS_CENTRAL_BORDES"),
-    ("All bays", "TODOS"),
+    ("End bays", "END_BAYS"),
+    ("End bays + edge cells", "END_BAYS_PLUS_BORDERS"),
+    ("End bays + central bay(s)", "END_AND_MIDDLE_BAYS"),
+    ("End bays + central bay(s) + edge cells", "END_AND_MIDDLE_BAYS_PLUS_BORDERS"),
+    ("All bays", "ALL_BAYS"),
 ]
 PATTERNS = [("X (St. Andrew's cross)", "X"), ("K (converging at mid-bay)", "K")]
 ARRANGEMENTS = [
@@ -97,11 +97,11 @@ def _lookup(choices, label):
     return choices[0][1]
 
 
-def _list_profile_names(doc, categoria, family_name=None):
+def _list_profile_names(doc, category, family_name=None):
     """Sorted, de-duplicated names of the FamilySymbols of a structural category loaded in the
     document. If family_name is given, only the types of that family."""
     names = set()
-    collector = FilteredElementCollector(doc).OfClass(FamilySymbol).OfCategory(categoria)
+    collector = FilteredElementCollector(doc).OfClass(FamilySymbol).OfCategory(category)
     for symbol in collector:
         if family_name is not None and symbol.Family.Name != family_name:
             continue
@@ -199,7 +199,7 @@ def _show_commands(picture_box, commands):
 # The window
 # ---------------------------------------------------------------------------------------
 
-class NaveForm(Form):
+class BuildingForm(Form):
     def __init__(self, doc, profile_info=None, preview_geometry=None):
         Form.__init__(self)
         self.doc = doc
@@ -382,22 +382,22 @@ class NaveForm(Form):
     def _build_geometry_tab(self):
         t = self._new_tab("Geometry")
         self._heading(t, "Building")
-        self._entry(t, "alto", "Eave height [m]", "6.0")
-        self._entry(t, "ancho", "Width between column axes [m]", "20.0")
-        self._entry(t, "separacion", "Bay spacing [m]", "5.0")
-        self._entry(t, "n_modulos", "Number of bays", "4")
+        self._entry(t, "eave_height", "Eave height [m]", "6.0")
+        self._entry(t, "width", "Width between column axes [m]", "20.0")
+        self._entry(t, "bay_spacing", "Bay spacing [m]", "5.0")
+        self._entry(t, "bay_count", "Number of bays", "4")
         self._combo(t, "grid_corner", "Grid numbering starts at", _labels(GRID_CORNERS), GRID_CORNERS[0][0])
         self._heading(t, "Roof")
         self._combo(t, "roof_type", "Roof type", _labels(ROOF_TYPES), ROOF_TYPES[0][0])
-        self._entry(t, "angulo", "Roof angle [deg]", "10.0")
-        self._combo(t, "lado_bajo", "Low side", _labels(LOW_SIDES), LOW_SIDES[0][0])
-        self._entry(t, "alto_secundario", "Low-side height [m] (empty = from angle)", "")
+        self._entry(t, "roof_angle", "Roof angle [deg]", "10.0")
+        self._combo(t, "low_side", "Low side", _labels(LOW_SIDES), LOW_SIDES[0][0])
+        self._entry(t, "low_column_height", "Low-side height [m] (empty = from angle)", "")
 
     def _build_profiles_tab(self):
         t = self._new_tab("Profiles")
         self._heading(t, "Frame")
-        self._combo(t, "perfil_columna", "Column", self.column_profiles, self.column_profiles[0])
-        self._combo(t, "perfil_viga", "Main beam (rafter)", self.beam_profiles, self.beam_profiles[0])
+        self._combo(t, "column_profile", "Column", self.column_profiles, self.column_profiles[0])
+        self._combo(t, "beam_profile", "Main beam (rafter)", self.beam_profiles, self.beam_profiles[0])
         self._heading(t, "Secondary members")
         self._combo(t, "girt_profile", "Girt (lateral strut)", self.beam_profiles, self.beam_profiles[0])
         self._entry(t, "girt_bay_count", "Girt divisions per face (rows)", "3")
@@ -575,16 +575,16 @@ class NaveForm(Form):
 
     def _update_visibility(self):
         roof_name = _lookup(ROOF_TYPES, self._value("roof_type"))
-        is_flat = roof_name == "PLANO"
-        self._set_visible("angulo", not is_flat)
-        self._set_visible("lado_bajo", roof_name == "UNA_AGUA")
-        self._set_visible("alto_secundario", roof_name == "UNA_AGUA")
+        is_flat = roof_name == "FLAT"
+        self._set_visible("roof_angle", not is_flat)
+        self._set_visible("low_side", roof_name == "MONO_PITCH")
+        self._set_visible("low_column_height", roof_name == "MONO_PITCH")
 
         purlins_on = self._value("roof_purlin_profile") != NO_PURLINS_LABEL
         self._set_visible("roof_purlin_web", purlins_on and not is_flat)
         self._set_visible("roof_purlin_max_spacing", purlins_on)
         self._set_visible("roof_purlin_edge_offset", purlins_on)
-        self._set_visible("roof_purlin_ridge_offset", purlins_on and roof_name == "DOS_AGUAS")
+        self._set_visible("roof_purlin_ridge_offset", purlins_on and roof_name == "GABLE")
 
         for group in ("lat", "roof"):
             active = _lookup(LATERAL_MODES if group == "lat" else ROOF_MODES, self._value(group + "_mode")) != "NONE"
@@ -631,10 +631,10 @@ class NaveForm(Form):
         if width < 40 or height < 40:
             return
         inputs, error = self._try_inputs()
-        nave = None
+        building = None
         if inputs is not None and self.preview_geometry is not None:
             try:
-                nave = self.preview_geometry(inputs)
+                building = self.preview_geometry(inputs)
             except Exception as problem:
                 error = str(problem)
         if error:
@@ -646,11 +646,11 @@ class NaveForm(Form):
             return
         self.status_label.ForeColor = _color(MUTED)
         self.status_label.Text = "The preview shows the geometry that will be generated."
-        if nave is None:
+        if building is None:
             self.summary_label.Text = ""
             return
-        _show_commands(self.preview_box, preview.building_view(self._current_view, nave, inputs, width, height))
-        self.summary_label.Text = _summary(nave, inputs)
+        _show_commands(self.preview_box, preview.building_view(self._current_view, building, inputs, width, height))
+        self.summary_label.Text = _summary(building, inputs)
 
     def _refresh_sections(self):
         if self._building or not self.ready:
@@ -720,35 +720,35 @@ class NaveForm(Form):
     def _build_inputs(self):
         roof_type = models.RoofType[_lookup(ROOF_TYPES, self._value("roof_type"))]
 
-        perfil_columna = self._value("perfil_columna")
-        perfil_viga = self._value("perfil_viga")
+        column_profile = self._value("column_profile")
+        beam_profile = self._value("beam_profile")
         girt_profile = self._value("girt_profile")
         roof_strut_profile = self._value("roof_strut_profile")
-        if not all([perfil_columna, perfil_viga, girt_profile, roof_strut_profile]):
+        if not all([column_profile, beam_profile, girt_profile, roof_strut_profile]):
             raise ValueError(u"Select a profile for the column, main beam, girt and roof strut.")
 
-        alto = self._parse_float(self._value("alto"), "Eave height")
-        ancho = self._parse_float(self._value("ancho"), "Width")
-        separacion = self._parse_float(self._value("separacion"), "Bay spacing")
-        n_modulos = self._parse_int(self._value("n_modulos"), "Number of bays")
-        angulo = 0.0 if roof_type == models.RoofType.PLANO else self._parse_float(self._value("angulo"), "Roof angle")
+        eave_height = self._parse_float(self._value("eave_height"), "Eave height")
+        building_width = self._parse_float(self._value("width"), "Width")
+        bay_spacing = self._parse_float(self._value("bay_spacing"), "Bay spacing")
+        bay_count = self._parse_int(self._value("bay_count"), "Number of bays")
+        roof_angle = 0.0 if roof_type == models.RoofType.FLAT else self._parse_float(self._value("roof_angle"), "Roof angle")
         girt_bay_count = self._parse_int(self._value("girt_bay_count"), "Girt divisions")
         roof_strut_bay_count = self._parse_int(self._value("roof_strut_bay_count"), "Roof strut divisions")
 
         base_offset_text = (self._value("base_offset") or "").strip()
         base_offset = self._parse_float(base_offset_text, "Base offset") if base_offset_text else 0.0
 
-        lado_bajo = None
-        alto_secundario = None
-        if roof_type == models.RoofType.UNA_AGUA:
-            lado_bajo = _lookup(LOW_SIDES, self._value("lado_bajo"))
-            alto_sec_text = (self._value("alto_secundario") or "").strip()
-            if alto_sec_text:
-                alto_secundario = self._parse_float(alto_sec_text, "Low-side height")
+        low_side = None
+        low_column_height = None
+        if roof_type == models.RoofType.MONO_PITCH:
+            low_side = _lookup(LOW_SIDES, self._value("low_side"))
+            low_height_text = (self._value("low_column_height") or "").strip()
+            if low_height_text:
+                low_column_height = self._parse_float(low_height_text, "Low-side height")
 
-        if alto <= 0 or ancho <= 0 or separacion <= 0:
+        if eave_height <= 0 or building_width <= 0 or bay_spacing <= 0:
             raise ValueError(u"Eave height, width and bay spacing must be greater than 0.")
-        if n_modulos < 1:
+        if bay_count < 1:
             raise ValueError(u"'Number of bays' must be at least 1.")
         if girt_bay_count < 1 or roof_strut_bay_count < 1:
             raise ValueError(u"The number of divisions must be at least 1.")
@@ -774,28 +774,28 @@ class NaveForm(Form):
                 roof_purlin_max_spacing=max_spacing,
                 roof_purlin_edge_offset=edge_offset_mm / 1000.0,
             )
-            if roof_type == models.RoofType.DOS_AGUAS:
+            if roof_type == models.RoofType.GABLE:
                 ridge_offset_mm = self._parse_float(self._value("roof_purlin_ridge_offset"), "Offset from the ridge")
                 if ridge_offset_mm < 0:
                     raise ValueError(u"'Offset from the ridge' cannot be negative.")
                 purlin_kwargs["roof_purlin_ridge_offset"] = ridge_offset_mm / 1000.0
 
         return models.BuildingInputs(
-            alto=alto,
-            ancho=ancho,
-            separacion=separacion,
-            n_modulos=n_modulos,
+            eave_height=eave_height,
+            width=building_width,
+            bay_spacing=bay_spacing,
+            bay_count=bay_count,
             grid_corner=_lookup(GRID_CORNERS, self._value("grid_corner")),
-            angulo=angulo,
+            roof_angle=roof_angle,
             roof_type=roof_type,
-            perfil_columna=perfil_columna,
-            perfil_viga=perfil_viga,
+            column_profile=column_profile,
+            beam_profile=beam_profile,
             girt_profile=girt_profile,
             girt_bay_count=girt_bay_count,
             roof_strut_profile=roof_strut_profile,
             roof_strut_bay_count=roof_strut_bay_count,
-            lado_bajo=lado_bajo,
-            alto_secundario=alto_secundario,
+            low_side=low_side,
+            low_column_height=low_column_height,
             base_offset=base_offset,
             lateral_bracing_mode=lateral_mode,
             lateral_bracing_pattern=pattern,
@@ -836,22 +836,22 @@ def _next_row(table):
     return row
 
 
-def _summary(nave, inputs):
+def _summary(building, inputs):
     counts = {}
-    for e in nave.elementos:
-        group = "bracing" if e.tipo.startswith("brace") else e.tipo
+    for e in building.elements:
+        group = "bracing" if e.kind.startswith("brace") else e.kind
         counts[group] = counts.get(group, 0) + 1
-    names = [("columna", "columns"), ("viga", "beams"), ("girt", "girts"), ("roof_strut", "roof struts"),
+    names = [("column", "columns"), ("beam", "beams"), ("girt", "girts"), ("roof_strut", "roof struts"),
              ("bracing", "bracing pieces"), ("roof_purlin", "purlins")]
     parts = ["{} {}".format(counts[key], label) for key, label in names if key in counts]
     return "{:.1f} m x {:.1f} m  -  {} elements:  {}".format(
-        nave.ancho, nave.longitud_total, len(nave.elementos), ", ".join(parts))
+        building.width, building.total_length, len(building.elements), ", ".join(parts))
 
 
-def show_nave_form(doc, profile_info=None, preview_geometry=None):
+def show_building_form(doc, profile_info=None, preview_geometry=None):
     """Shows the window and returns a validated models.BuildingInputs,
     or None if the user cancelled (or if the document has no profiles loaded)."""
-    form = NaveForm(doc, profile_info, preview_geometry)
+    form = BuildingForm(doc, profile_info, preview_geometry)
     if not form.ready:
         return None
     form.ShowDialog()
