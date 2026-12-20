@@ -4,13 +4,19 @@ Generate a complete structural-steel industrial building in Revit from a single 
 
 Built with **Python + pyRevit** (CPython engine). The geometry engine has no Revit dependency, so the same core can be reused outside Revit.
 
-<!-- Uncomment once docs/images/ has the three screenshots.
 ## Preview
 
-| Input window with live preview | Generated model | Bracing sections |
-|---|---|---|
-| ![Input window](docs/images/window.png) | ![Model in Revit](docs/images/model-3d.png) | ![Bracing sections](docs/images/bracing-sections.png) |
--->
+**Input window with live preview** (tab *Primary bracing*): section diagrams for each arrangement, and a 3D preview colored by member type.
+
+<img src="docs/images/window.png" alt="Input window with live preview" width="760">
+
+**Generated model in Revit** (15 m x 30 m gable building, 5 bays, 153 elements):
+
+<img src="docs/images/model-3d.png" alt="Generated model in Revit" width="760">
+
+**Bracing at an X crossing**: one diagonal (highlighted) runs continuous, the other is split at the crossing. The gap between them is the clearance reserved for the gusset plate; the plate itself is not modeled.
+
+<img src="docs/images/bracing-sections.png" alt="Bracing sections at an X crossing" width="900">
 
 ## Why this exists
 
@@ -80,6 +86,10 @@ python -m pytest
 
 The tests check the section geometry against hand-written shapes (heel toward the plate, plate clearances, mirrored layers), the split pieces of an X crossing, the model's invariants for every roof type, bracing pattern and section arrangement, bay and roof-cell selection, purlin spacing and offsets, frame geometry, grid naming (including more than 26 transversal axes) and input validation. The Revit-facing code (`revit_interface.py`, `building_form.py`) is not covered: it needs a running Revit.
 
+## Sample output
+
+[`examples/building-15x30-gable.ifc`](examples/building-15x30-gable.ifc) is the building shown above, exported from Revit with its built-in IFC exporter (IFC4x3, Coordination View), so the result can be inspected in any IFC viewer without Revit. Inputs: 6.75 m eave height, 15 m width between column axes, 5 bays of 6 m, gable roof at 15 degrees, HEB 220 frames, lateral and roof bracing in the end bays. The export is a Revit feature, not part of this tool.
+
 ## Requirements
 
 - Autodesk Revit 2025 (English UI)
@@ -107,7 +117,7 @@ The tests check the section geometry against hand-written shapes (heel toward th
 - Model generation only. Structural analysis and export to calculation software are outside this repository.
 - Lateral purlins and end-wall (gable) bracing are not generated yet.
 - Family and level names are fixed by convention (see Requirements).
-- Revit 2025 is the tested version.
+- Tested with Autodesk Revit 2025.4.
 
 ## Roadmap
 
@@ -124,6 +134,7 @@ ParametricBuilding.extension/
     preview.py, building_form.py, revit_interface.py, bundle.yaml, icon.png
 tests/            geometry tests (no Revit needed)
 docs/images/      screenshots used in this README
+examples/         sample IFC export of a generated building
 ```
 
 ## Author
